@@ -5,9 +5,9 @@
 ## 功能
 
 - 创建、切换、分叉和停止多个 Codex Agent
-- 同时连接多套 Codex 登录，并通过 Agent 名称切换账号
-- 自动以登录邮箱的前 10 个字符命名每套账号的主 Agent
-- 按 Agent 查看并切换账号实际可用的 Codex 模型和 reasoning effort
+- 同时连接多套 Codex 登录与本机 Antigravity CLI（`agy acp`），并通过 `/agents` 无缝切换
+- 自动以登录邮箱的前 10 个字符命名每套账号的主 Agent（Antigravity 默认名为 `antigravity`）
+- 按 Agent 查看并切换账号实际可用的 Codex / Antigravity 模型和 reasoning effort
 - 按 Agent 开关 Fast 模式，并在 `/status` 查看当前设置
 - 查看、选择并使用账号可用的 reset 重置卡（二次确认）
 - 每个 Agent 保留独立上下文

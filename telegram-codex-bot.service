@@ -9,9 +9,11 @@ User=ubuntu
 Group=ubuntu
 Environment=HOME=/home/ubuntu
 Environment=PYTHONUNBUFFERED=1
-Environment=PATH=/home/ubuntu/.nvm/versions/node/v23.11.1/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=PATH=/home/ubuntu/.nvm/versions/node/v23.11.1/bin:/home/ubuntu/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=CODEX_ACCOUNTS=default=/home/ubuntu/.codex,account4=/home/ubuntu/.codex-account-4,agentopt=/home/ubuntu/.codex-agent-opt
 Environment=CODEX_DEFAULT_ACCOUNT=default
+Environment=ANTIGRAVITY_ENABLED=true
+Environment=ANTIGRAVITY_BIN=/home/ubuntu/.local/bin/agy
 EnvironmentFile=/etc/telegram-codex-bot.env
 WorkingDirectory=/data/telegram-codex-bot
 ExecStart=/usr/bin/python3 -m telegram_codex_bot

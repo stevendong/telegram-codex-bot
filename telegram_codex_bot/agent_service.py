@@ -74,7 +74,7 @@ class AgentService:
         self,
         config: Config,
         state: StateStore,
-        apps: dict[str, CodexAppServer],
+        apps: dict[str, Any],
     ):
         self.config = config
         self.state = state
@@ -94,8 +94,20 @@ class AgentService:
         self._semaphore = asyncio.Semaphore(config.max_parallel_turns)
         self._account_aliases = {name: name for name in apps}
 
+    def is_antigravity_account(self, account: str) -> bool:
+        return getattr(self.apps.get(account), "provider", "codex") == "antigravity"
+
+    def default_model_for_account(self, account: str) -> str | None:
+        if self.is_antigravity_account(account):
+            return getattr(self.config, "antigravity_model", None)
+        return self.config.codex_model
+
     def _thread_params(
-        self, model: str | None = None, fast: bool = False
+        self,
+        model: str | None = None,
+        fast: bool = False,
+        *,
+        account: str | None = None,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "cwd": str(self.config.codex_cwd),
@@ -104,7 +116,12 @@ class AgentService:
             "serviceName": "telegram_codex_bot",
             "serviceTier": "fast" if fast else "default",
         }
-        selected_model = model or self.config.codex_model
+        default_model = (
+            self.default_model_for_account(account)
+            if account is not None
+            else self.config.codex_model
+        )
+        selected_model = model or default_model
         if selected_model:
             params["model"] = selected_model
         return params
@@ -340,7 +357,7 @@ class AgentService:
             raise ValueError("Agent 正在运行，请完成或停止后再切换 Effort")
         account = str(agent.get("account") or self.config.default_account)
         models = await self.list_models(account)
-        selected_model = agent.get("model") or self.config.codex_model
+        selected_model = agent.get("model") or self.default_model_for_account(account)
         if selected_model:
             model = next(
                 (
@@ -402,7 +419,7 @@ class AgentService:
             lock = self._locks.get((user_id, name))
             if agent.get("status") == "running" or (lock and lock.locked()):
                 raise ValueError("Agent 正在运行，请完成或停止后再切换 Fast 模式")
-            selected = agent.get("model") or self.config.codex_model
+            selected = agent.get("model") or self.default_model_for_account(account)
             model = next(
                 (item for item in models if item.get("model") == selected), None
             ) if selected else next(
@@ -443,7 +460,9 @@ class AgentService:
             raise ValueError(f"Agent 已存在：{name}")
         account = (account or self.config.default_account).lower()
         app = self._app(account)
-        result = await app.request("thread/start", self._thread_params())
+        result = await app.request(
+            "thread/start", self._thread_params(account=account)
+        )
         thread_id = str(result["thread"]["id"])
         self._loaded_threads.add((account, thread_id))
         self.state.create_agent(user_id, name, thread_id, account=account)
@@ -484,7 +503,10 @@ class AgentService:
         model = source.get("model")
         effort = source.get("effort")
         fast = source.get("fast", False)
-        params = {"threadId": source["thread_id"], **self._thread_params(model, fast)}
+        params = {
+            "threadId": source["thread_id"],
+            **self._thread_params(model, fast, account=account),
+        }
         result = await app.request("thread/fork", params)
         thread_id = str(result["thread"]["id"])
         self._loaded_threads.add((account, thread_id))
@@ -535,7 +557,9 @@ class AgentService:
             app = self._app(account)
             params = {
                 "threadId": thread_id,
-                **self._thread_params(agent.get("model"), agent.get("fast", False)),
+                **self._thread_params(
+                    agent.get("model"), agent.get("fast", False), account=account
+                ),
             }
             selected_thread_id = thread_id
             outcome = "resumed"
@@ -579,6 +603,8 @@ class AgentService:
             thread_id: str | None = None
             try:
                 account, thread_id = await self._ensure_thread(user_id, name)
+                if self.is_antigravity_account(account):
+                    run.stage = "正在启动 Antigravity"
                 app = self._app(account)
                 agent = self.state.get_agent(user_id, name) or {}
                 self._runs[(account, thread_id)] = run
@@ -586,7 +612,9 @@ class AgentService:
                     "threadId": thread_id,
                     "input": [{"type": "text", "text": text}],
                 }
-                selected_model = agent.get("model") or self.config.codex_model
+                selected_model = agent.get("model") or self.default_model_for_account(
+                    account
+                )
                 if selected_model:
                     turn_params["model"] = selected_model
                 turn_params["effort"] = agent.get("effort")
@@ -610,7 +638,10 @@ class AgentService:
                 if not text_result:
                     text_result = "".join(run.deltas).strip()
                 if not text_result:
-                    text_result = "任务已结束，但 Codex 没有返回文本消息。"
+                    provider_label = (
+                        "Antigravity" if self.is_antigravity_account(account) else "Codex"
+                    )
+                    text_result = f"任务已结束，但 {provider_label} 没有返回文本消息。"
                 self.state.update_agent(
                     user_id,
                     name,
@@ -705,7 +736,9 @@ class AgentService:
             app = self._app(account)
             result = await app.request(
                 "thread/start",
-                self._thread_params(agent.get("model"), agent.get("fast", False)),
+                self._thread_params(
+                    agent.get("model"), agent.get("fast", False), account=account
+                ),
             )
             new_thread_id = str(result["thread"]["id"])
             self.state.update_agent(
@@ -746,13 +779,18 @@ class AgentService:
         fast = agent.get("fast", False)
         thread_id = agent.get("thread_id")
         if not thread_id:
-            result = await app.request("thread/start", self._thread_params(model, fast))
+            result = await app.request(
+                "thread/start", self._thread_params(model, fast, account=account)
+            )
             thread_id = str(result["thread"]["id"])
             self.state.update_agent(user_id, name, thread_id=thread_id)
             self._loaded_threads.add((account, thread_id))
             return account, thread_id
         if (account, thread_id) not in self._loaded_threads:
-            params = {"threadId": thread_id, **self._thread_params(model, fast)}
+            params = {
+                "threadId": thread_id,
+                **self._thread_params(model, fast, account=account),
+            }
             await app.request("thread/resume", params)
             self._loaded_threads.add((account, thread_id))
         return account, str(thread_id)

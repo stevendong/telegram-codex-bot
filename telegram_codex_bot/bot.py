@@ -496,8 +496,9 @@ class TelegramCodexBot:
             account = str(agent.get("account") or self.config.default_account)
             account_status = await self.service.get_account_status(account)
             context_usage = await self.service.get_agent_context(user_id, name)
+            default_model = self._default_model_for_account(account)
             agent["effective_model"] = (
-                agent.get("model") or self.config.codex_model or "账号默认模型"
+                agent.get("model") or default_model or "账号默认模型"
             )
             await self.telegram.send_message(
                 chat_id,
@@ -530,10 +531,14 @@ class TelegramCodexBot:
     async def _handle_prompt(self, user_id: int, chat_id: int, text: str) -> None:
         name = self.state.get_active_name(user_id)
         agent = self.state.get_agent(user_id, name) or {}
+        account = str(agent.get("account") or self.config.default_account)
+        provider_label = (
+            "Antigravity" if self._is_antigravity_account(account) else "Codex"
+        )
         if agent.get("status") == "running":
             initial_text = f"⏳ Agent {name} 正在运行；这条消息已排队。"
         else:
-            initial_text = f"⏳ Agent {name} 已接收任务，正在启动 Codex。"
+            initial_text = f"⏳ Agent {name} 已接收任务，正在启动 {provider_label}。"
         stop_markup = {
             "inline_keyboard": [
                 [
@@ -690,7 +695,11 @@ class TelegramCodexBot:
             marker = "✅" if name == active else "▫️"
             thread_marker = "已连接" if agent.get("thread_id") else "未启动"
             account = agent.get("account", self.config.default_account)
-            model = agent.get("model") or self.config.codex_model or "默认模型"
+            model = (
+                agent.get("model")
+                or self._default_model_for_account(str(account))
+                or "默认模型"
+            )
             effort = agent.get("effort") or "模型默认 Effort"
             account_detail = ""
             account_alias = self.service.account_alias(str(account))
@@ -740,13 +749,15 @@ class TelegramCodexBot:
         agent = self.state.get_agent(user_id, name) or {}
         account = str(agent.get("account") or self.config.default_account)
         models = await self.service.list_models(account)
-        selected_model = agent.get("model") or self.config.codex_model
+        selected_model = agent.get("model") or self._default_model_for_account(account)
+        provider = "antigravity" if self._is_antigravity_account(account) else "codex"
         return format_models(
             name,
             self.service.account_alias(account),
             models,
             selected_model,
             agent.get("effort"),
+            provider=provider,
         )
 
     async def _reset_picker(
@@ -889,6 +900,16 @@ class TelegramCodexBot:
         name = self.state.get_active_name(user_id)
         agent = self.state.get_agent(user_id, name) or {}
         return str(agent.get("account") or self.config.default_account)
+
+    def _is_antigravity_account(self, account: str) -> bool:
+        checker = getattr(self.service, "is_antigravity_account", None)
+        return bool(checker(account)) if callable(checker) else False
+
+    def _default_model_for_account(self, account: str) -> str | None:
+        getter = getattr(self.service, "default_model_for_account", None)
+        if callable(getter):
+            return getter(account)
+        return self.config.codex_model
 
     async def _thread_picker(
         self, user_id: int, account: str
@@ -1047,15 +1068,25 @@ def format_status(
         account_status.get("name") or agent.get("account") or "unknown"
     )
     thread_id = agent.get("thread_id") or "尚未创建"
+    is_antigravity = str(account_status.get("type") or "") == "antigravity"
     lines = [
         f"当前 Agent：{name}",
-        f"Codex 账号：{account_name}",
+        (
+            f"账号：{account_name}（Antigravity）"
+            if is_antigravity
+            else f"Codex 账号：{account_name}"
+        ),
         f"模型：{agent.get('effective_model') or agent.get('model') or '账号默认模型'}",
         f"Effort：{agent.get('effort') or '模型默认'}",
-        f"Fast 模式：{'开启' if agent.get('fast') else '关闭'}",
-        f"任务状态：{agent.get('status', 'idle')}",
-        f"Thread：{thread_id}",
     ]
+    if not is_antigravity:
+        lines.append(f"Fast 模式：{'开启' if agent.get('fast') else '关闭'}")
+    lines.extend(
+        [
+            f"任务状态：{agent.get('status', 'idle')}",
+            f"Thread：{thread_id}",
+        ]
+    )
     if context_usage is not None:
         used = context_usage["used_tokens"]
         window = context_usage.get("window_tokens")
@@ -1079,6 +1110,7 @@ def format_status(
         "chatgpt": "ChatGPT",
         "apiKey": "API Key",
         "amazonBedrock": "Amazon Bedrock",
+        "antigravity": "Antigravity",
     }.get(
         str(account_status.get("type")),
         str(account_status.get("type") or "未知"),
@@ -1089,6 +1121,9 @@ def format_status(
         "需重新登录" if account_status.get("authentication_required") else "已登录"
     )
     lines.append(f"登录状态：{login_state}（{login_detail}）")
+
+    if is_antigravity:
+        return "\n".join(lines)
 
     error = account_status.get("rate_limit_error")
     if error:
@@ -1137,6 +1172,8 @@ def format_models(
     models: list[dict[str, Any]],
     selected_model: str | None,
     selected_effort: str | None,
+    *,
+    provider: str = "codex",
 ) -> tuple[str, dict[str, Any]]:
     if not models:
         return (
@@ -1163,10 +1200,15 @@ def format_models(
     ).strip()
     effective_effort = selected_effort or default_effort or "模型默认"
     effort_suffix = "（模型默认）" if selected_effort is None else ""
+    account_line = (
+        f"账号：{account}（Antigravity）"
+        if provider == "antigravity"
+        else f"Codex 账号：{account}"
+    )
     lines = [
         "模型切换",
         f"Agent：{agent_name}",
-        f"Codex 账号：{account}",
+        account_line,
         f"当前模型：{active_name}（{active_model or 'default'}）",
         f"当前 Effort：{effective_effort}{effort_suffix}",
         "",
@@ -1268,6 +1310,9 @@ def _format_compact_usage(value: Any) -> str:
         return "查询失败"
     if not isinstance(value, dict) or not value:
         return "未返回额度信息"
+    if value.get("provider") == "antigravity":
+        tier = value.get("tier")
+        return f"Antigravity（{tier}）" if tier else "Antigravity"
     windows: list[str] = []
     for key, fallback_label in (("primary", "主要"), ("secondary", "次要")):
         window = value.get(key)

@@ -5,6 +5,7 @@ import logging
 import signal
 
 from .agent_service import AgentService
+from .antigravity_server import AntigravityAppServer
 from .app_server import CodexAppServer
 from .bot import BOT_COMMANDS, TelegramCodexBot
 from .config import Config
@@ -17,10 +18,18 @@ LOG = logging.getLogger(__name__)
 async def async_main() -> None:
     config = Config.from_env()
     state = StateStore(config.state_file)
-    apps = {
+    apps: dict[str, CodexAppServer | AntigravityAppServer] = {
         name: CodexAppServer(config.codex_bin, config.codex_cwd, codex_home)
         for name, codex_home in config.codex_accounts.items()
     }
+    if config.antigravity_bin:
+        apps[config.antigravity_account_name] = AntigravityAppServer(
+            config.antigravity_bin,
+            config.codex_cwd,
+            dangerously_skip_permissions=(
+                config.codex_sandbox == "danger-full-access"
+            ),
+        )
     service = AgentService(config, state, apps)
     telegram = TelegramAPI(config.telegram_token)
     bot = TelegramCodexBot(config, state, service, telegram)

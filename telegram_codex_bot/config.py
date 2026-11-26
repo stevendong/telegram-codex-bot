@@ -48,6 +48,9 @@ class Config:
     turn_timeout_seconds: int = 3600
     poll_timeout_seconds: int = 45
     max_parallel_turns: int = 4
+    antigravity_bin: str | None = None
+    antigravity_account_name: str = "antigravity"
+    antigravity_model: str | None = None
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -101,6 +104,38 @@ class Config:
             )
         ).expanduser()
 
+        raw_agy_bin = os.getenv("ANTIGRAVITY_BIN", "").strip()
+        antigravity_enabled = _env_bool(
+            "ANTIGRAVITY_ENABLED", default=bool(raw_agy_bin)
+        )
+        antigravity_bin: str | None = None
+        antigravity_account_name = (
+            os.getenv("ANTIGRAVITY_ACCOUNT_NAME", "antigravity").strip().lower()
+            or "antigravity"
+        )
+        antigravity_model = os.getenv("ANTIGRAVITY_MODEL", "").strip() or None
+        if antigravity_enabled:
+            if not antigravity_account_name.replace("-", "").replace("_", "").isalnum():
+                raise ValueError(
+                    f"Invalid Antigravity account name: {antigravity_account_name}"
+                )
+            if antigravity_account_name in accounts:
+                raise ValueError(
+                    "ANTIGRAVITY_ACCOUNT_NAME conflicts with CODEX_ACCOUNTS: "
+                    f"{antigravity_account_name}"
+                )
+            agy_setting = raw_agy_bin or "agy"
+            resolved_agy = shutil.which(agy_setting) or agy_setting
+            if not Path(resolved_agy).is_file() and agy_setting == "agy":
+                fallback_agy = Path.home() / ".local" / "bin" / "agy"
+                if fallback_agy.is_file():
+                    resolved_agy = str(fallback_agy)
+            if not Path(resolved_agy).is_file():
+                raise ValueError(
+                    f"Antigravity executable not found: {agy_setting}"
+                )
+            antigravity_bin = resolved_agy
+
         return cls(
             telegram_token=token,
             allowed_user_ids=allowed_ids,
@@ -114,4 +149,7 @@ class Config:
             turn_timeout_seconds=int(os.getenv("CODEX_TURN_TIMEOUT_SECONDS", "3600")),
             poll_timeout_seconds=int(os.getenv("TELEGRAM_POLL_TIMEOUT_SECONDS", "45")),
             max_parallel_turns=int(os.getenv("CODEX_MAX_PARALLEL_TURNS", "4")),
+            antigravity_bin=antigravity_bin,
+            antigravity_account_name=antigravity_account_name,
+            antigravity_model=antigravity_model,
         )

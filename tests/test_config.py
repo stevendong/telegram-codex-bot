@@ -73,3 +73,52 @@ class ConfigTests(unittest.TestCase):
                 config = Config.from_env()
 
             self.assertEqual(config.codex_sandbox, "danger-full-access")
+            self.assertIsNone(config.antigravity_bin)
+
+    def test_antigravity_config_is_parsed_when_enabled(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            codex = Path(temp) / "codex"
+            codex.touch()
+            agy = Path(temp) / "agy"
+            agy.touch()
+            account = Path(temp) / "account"
+            account.mkdir()
+            env = {
+                "TELEGRAM_BOT_TOKEN": "token",
+                "TELEGRAM_ALLOWED_USER_IDS": "123",
+                "CODEX_BIN": str(codex),
+                "CODEX_CWD": temp,
+                "CODEX_ACCOUNTS": f"default={account}",
+                "ANTIGRAVITY_ENABLED": "true",
+                "ANTIGRAVITY_BIN": str(agy),
+                "ANTIGRAVITY_ACCOUNT_NAME": "agy",
+                "ANTIGRAVITY_MODEL": "gemini-4-neon",
+            }
+            with patch.dict(os.environ, env, clear=True):
+                config = Config.from_env()
+
+            self.assertEqual(config.antigravity_bin, str(agy))
+            self.assertEqual(config.antigravity_account_name, "agy")
+            self.assertEqual(config.antigravity_model, "gemini-4-neon")
+
+    def test_antigravity_account_name_conflict_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            codex = Path(temp) / "codex"
+            codex.touch()
+            agy = Path(temp) / "agy"
+            agy.touch()
+            account = Path(temp) / "account"
+            account.mkdir()
+            env = {
+                "TELEGRAM_BOT_TOKEN": "token",
+                "TELEGRAM_ALLOWED_USER_IDS": "123",
+                "CODEX_BIN": str(codex),
+                "CODEX_CWD": temp,
+                "CODEX_ACCOUNTS": f"default={account}",
+                "ANTIGRAVITY_ENABLED": "true",
+                "ANTIGRAVITY_BIN": str(agy),
+                "ANTIGRAVITY_ACCOUNT_NAME": "default",
+            }
+            with patch.dict(os.environ, env, clear=True):
+                with self.assertRaisesRegex(ValueError, "conflicts with CODEX_ACCOUNTS"):
+                    Config.from_env()
