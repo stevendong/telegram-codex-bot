@@ -7,6 +7,7 @@ import logging
 import os
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,59 @@ LOG = logging.getLogger(__name__)
 NotificationHandler = Callable[[str, dict[str, Any]], Awaitable[None] | None]
 
 _EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max")
+_QUOTA_WINDOW_ORDER = ("5h", "weekly")
+
+
+def parse_acp_usage_quota(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Parse `agy -p /usage --output-format json` into normalized quota groups."""
+    data = (payload.get("command") or {}).get("data") or {}
+    raw_groups = data.get("groups") or []
+    groups: list[dict[str, Any]] = []
+    for raw_group in raw_groups:
+        if not isinstance(raw_group, dict):
+            continue
+        name = str(raw_group.get("name") or "").strip()
+        if not name:
+            continue
+        buckets: list[dict[str, Any]] = []
+        for bucket in raw_group.get("buckets") or []:
+            if not isinstance(bucket, dict):
+                continue
+            window = str(bucket.get("window") or bucket.get("name") or "").strip()
+            fraction = bucket.get("remaining_fraction")
+            if not isinstance(fraction, (int, float)):
+                continue
+            remaining = max(0, min(100, round(float(fraction) * 100)))
+            used = max(0, 100 - remaining)
+            resets_at: int | None = None
+            raw_reset = bucket.get("reset_time")
+            if isinstance(raw_reset, str) and raw_reset.strip():
+                try:
+                    dt = datetime.fromisoformat(raw_reset.strip().replace("Z", "+00:00"))
+                    ts = int(dt.timestamp())
+                    if ts > 0:
+                        resets_at = ts
+                except ValueError:
+                    pass
+            buckets.append(
+                {
+                    "window": window,
+                    "remaining_percent": remaining,
+                    "used_percent": used,
+                    "resets_at": resets_at,
+                }
+            )
+        buckets.sort(
+            key=lambda b: (
+                _QUOTA_WINDOW_ORDER.index(b["window"])
+                if b["window"] in _QUOTA_WINDOW_ORDER
+                else 99,
+                b["window"],
+            )
+        )
+        if buckets:
+            groups.append({"name": name, "buckets": buckets})
+    return groups
 
 
 def parse_acp_models(
@@ -171,15 +225,54 @@ class AntigravityAppServer:
     def add_notification_handler(self, handler: NotificationHandler) -> None:
         self._handlers.append(handler)
 
-    async def start(self) -> None:
-        if self.process and self.process.returncode is None:
-            return
+    def _build_child_env(self) -> dict[str, str]:
         child_env = os.environ.copy()
         agy_bin_dir = str(Path(self.agy_bin).expanduser().absolute().parent)
         current_path = child_env.get("PATH", "")
         path_parts = current_path.split(os.pathsep) if current_path else []
         if agy_bin_dir not in path_parts:
             child_env["PATH"] = os.pathsep.join([agy_bin_dir, *path_parts])
+        return child_env
+
+    async def _fetch_usage_quota(self, *, timeout: float = 20) -> list[dict[str, Any]]:
+        proc = await asyncio.create_subprocess_exec(
+            self.agy_bin,
+            "-p",
+            "/usage",
+            "--output-format",
+            "json",
+            "--print-timeout",
+            f"{max(5, int(timeout))}s",
+            cwd=self.cwd,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=self._build_child_env(),
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                proc.communicate(), timeout=timeout + 2
+            )
+        except TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise AppServerError("查询 Antigravity 额度超时")
+        if proc.returncode != 0:
+            err = stderr.decode(errors="replace").strip() or stdout.decode(
+                errors="replace"
+            ).strip()
+            raise AppServerError(f"查询 Antigravity 额度失败：{err[:200]}")
+        raw = stdout.decode(errors="replace").strip()
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise AppServerError("Antigravity /usage 返回格式异常") from exc
+        return parse_acp_usage_quota(payload)
+
+    async def start(self) -> None:
+        if self.process and self.process.returncode is None:
+            return
+        child_env = self._build_child_env()
 
         cmd = [self.agy_bin, "acp"]
         if self.dangerously_skip_permissions:
@@ -271,10 +364,12 @@ class AntigravityAppServer:
                 }
             }
         if method == "account/rateLimits/read":
+            groups = await self._fetch_usage_quota(timeout=min(timeout, 20))
             return {
                 "rateLimits": {
                     "provider": "antigravity",
                     "tier": self._tier_name,
+                    "groups": groups,
                 },
                 "rateLimitResetCredits": {"availableCount": 0, "credits": []},
             }

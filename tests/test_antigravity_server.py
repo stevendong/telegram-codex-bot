@@ -12,6 +12,7 @@ from telegram_codex_bot.agent_service import AgentService
 from telegram_codex_bot.antigravity_server import (
     AntigravityAppServer,
     parse_acp_models,
+    parse_acp_usage_quota,
 )
 from telegram_codex_bot.app_server import AppServerError
 from telegram_codex_bot.bot import _format_compact_usage, format_models, format_status
@@ -237,6 +238,47 @@ class AntigravityServerTests(unittest.IsolatedAsyncioTestCase):
                 await server.request("thread/fork", {"threadId": "sess-1"})
 
     def test_status_and_models_formatting_for_antigravity(self) -> None:
+        groups = parse_acp_usage_quota(
+            {
+                "command": {
+                    "name": "usage",
+                    "data": {
+                        "groups": [
+                            {
+                                "name": "Gemini Models",
+                                "buckets": [
+                                    {
+                                        "window": "weekly",
+                                        "remaining_fraction": 0.9436,
+                                        "reset_time": "2026-12-02T08:40:51Z",
+                                    },
+                                    {
+                                        "window": "5h",
+                                        "remaining_fraction": 0.8759,
+                                        "reset_time": "2026-11-26T06:15:40Z",
+                                    },
+                                ],
+                            },
+                            {
+                                "name": "Claude and GPT models",
+                                "buckets": [
+                                    {
+                                        "window": "5h",
+                                        "remaining_fraction": 1,
+                                        "reset_time": "1970-01-01T00:00:00Z",
+                                    }
+                                ],
+                            },
+                        ]
+                    },
+                }
+            }
+        )
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(groups[0]["buckets"][0]["window"], "5h")
+        self.assertEqual(groups[0]["buckets"][0]["remaining_percent"], 88)
+        self.assertIsNone(groups[1]["buckets"][0]["resets_at"])
+
         status_text = format_status(
             "antigravity",
             {
@@ -251,18 +293,27 @@ class AntigravityServerTests(unittest.IsolatedAsyncioTestCase):
                 "logged_in": True,
                 "type": "antigravity",
                 "plan_type": "Google AI Pro",
+                "rate_limits": {
+                    "provider": "antigravity",
+                    "tier": "Google AI Pro",
+                    "groups": groups,
+                },
             },
             {"used_tokens": 10000, "window_tokens": 1048576},
         )
         self.assertIn("账号：antigravity（Antigravity）", status_text)
         self.assertIn("已登录（Antigravity / Google AI Pro）", status_text)
+        self.assertIn("Gemini Models（5 小时）：已用 12%，剩余 88%，重置 ", status_text)
+        self.assertIn("Gemini Models（7 天）：已用 6%，剩余 94%，重置 ", status_text)
+        self.assertIn("Claude and GPT models（5 小时）：已用 0%，剩余 100%", status_text)
         self.assertNotIn("Fast 模式", status_text)
         self.assertNotIn("Reset 重置卡", status_text)
 
-        self.assertEqual(
-            _format_compact_usage({"provider": "antigravity", "tier": "Google AI Pro"}),
-            "Antigravity（Google AI Pro）",
+        compact = _format_compact_usage(
+            {"provider": "antigravity", "tier": "Google AI Pro", "groups": groups}
         )
+        self.assertIn("Gemini 5 小时剩余 88%", compact)
+        self.assertIn("Claude/GPT 5 小时剩余 100%", compact)
 
         models, _, _ = parse_acp_models(_SAMPLE_SESSION_RESULT)
         models_text, _ = format_models(

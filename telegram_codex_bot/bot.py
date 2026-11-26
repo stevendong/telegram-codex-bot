@@ -1123,6 +1123,32 @@ def format_status(
     lines.append(f"登录状态：{login_state}（{login_detail}）")
 
     if is_antigravity:
+        error = account_status.get("rate_limit_error")
+        if error:
+            lines.append(f"额度状态：查询失败（{str(error)[:160]}）")
+            return "\n".join(lines)
+        limits = account_status.get("rate_limits") or {}
+        groups = limits.get("groups") or []
+        if not groups:
+            lines.append("额度状态：未返回额度信息")
+            return "\n".join(lines)
+        lines.append("额度状态：可用")
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            group_name = str(group.get("name") or "").strip()
+            for bucket in group.get("buckets") or []:
+                if not isinstance(bucket, dict):
+                    continue
+                window_label = _antigravity_window_label(bucket.get("window"))
+                used = int(bucket.get("used_percent", 0))
+                remaining = int(bucket.get("remaining_percent", max(0, 100 - used)))
+                line = f"{group_name}（{window_label}）：已用 {used}%，剩余 {remaining}%"
+                resets_at = bucket.get("resets_at")
+                if isinstance(resets_at, (int, float)) and resets_at > 0:
+                    reset_time = datetime.fromtimestamp(resets_at, UTC).astimezone()
+                    line += f"，重置 {reset_time:%m-%d %H:%M}"
+                lines.append(line)
         return "\n".join(lines)
 
     error = account_status.get("rate_limit_error")
@@ -1305,12 +1331,50 @@ def _single_line(value: Any, limit: int) -> str:
     return " ".join(str(value).split())[:limit]
 
 
+def _antigravity_window_label(window: Any) -> str:
+    return {
+        "5h": "5 小时",
+        "weekly": "7 天",
+    }.get(str(window or "").lower(), str(window or "额度"))
+
+
+def _antigravity_short_group(name: str) -> str:
+    lower = name.lower()
+    if "gemini" in lower:
+        return "Gemini"
+    if "claude" in lower or "gpt" in lower:
+        return "Claude/GPT"
+    return name
+
+
 def _format_compact_usage(value: Any) -> str:
     if isinstance(value, Exception):
         return "查询失败"
     if not isinstance(value, dict) or not value:
         return "未返回额度信息"
     if value.get("provider") == "antigravity":
+        groups = value.get("groups") or []
+        parts: list[str] = []
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            short_name = _antigravity_short_group(str(group.get("name") or ""))
+            bucket_parts: list[str] = []
+            for bucket in group.get("buckets") or []:
+                if not isinstance(bucket, dict):
+                    continue
+                window_label = _antigravity_window_label(bucket.get("window"))
+                remaining = int(bucket.get("remaining_percent", 0))
+                detail = f"{window_label}剩余 {remaining}%"
+                resets_at = bucket.get("resets_at")
+                if isinstance(resets_at, (int, float)) and resets_at > 0:
+                    reset_time = datetime.fromtimestamp(resets_at, UTC).astimezone()
+                    detail += f"（重置 {reset_time:%m-%d %H:%M}）"
+                bucket_parts.append(detail)
+            if bucket_parts:
+                parts.append(f"{short_name} {' · '.join(bucket_parts)}")
+        if parts:
+            return " | ".join(parts)
         tier = value.get("tier")
         return f"Antigravity（{tier}）" if tier else "Antigravity"
     windows: list[str] = []
