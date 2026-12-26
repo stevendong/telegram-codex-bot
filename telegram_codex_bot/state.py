@@ -88,7 +88,7 @@ class StateStore:
         account_aliases: dict[str, str],
         default_account: str,
     ) -> None:
-        """Ensure each Codex account has one primary agent named for its email."""
+        """Ensure each configured account has one primary agent named for its email."""
         with self._lock:
             user = self._user_locked(user_id)
             changed = False
@@ -97,6 +97,20 @@ class StateStore:
                 "account_primary" in agent for agent in agents.values()
             )
             stamp = now_iso()
+
+            if account_aliases:
+                stale_names = [
+                    name
+                    for name, agent in agents.items()
+                    if agent.get("account", default_account) not in account_aliases
+                ]
+                for name in stale_names:
+                    agents.pop(name, None)
+                    changed = True
+                if user["active_agent"] not in agents:
+                    user["active_agent"] = None
+                    changed = True
+
             for account, alias in account_aliases.items():
                 matching = [
                     name
@@ -171,6 +185,12 @@ class StateStore:
                     "last_error": None,
                 }
                 user["active_agent"] = alias
+                changed = True
+            elif user["active_agent"] not in agents:
+                preferred = account_aliases.get(default_account)
+                user["active_agent"] = (
+                    preferred if preferred in agents else next(iter(agents))
+                )
                 changed = True
             if changed:
                 self._save_locked()

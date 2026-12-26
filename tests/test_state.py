@@ -93,3 +93,61 @@ class StateStoreTests(unittest.TestCase):
         self.assertEqual(migrated["model"], "gpt-test")
         self.assertTrue(migrated["account_primary"])
         self.assertEqual(self.state.get_active_name(42), "silviafach")
+
+    def test_prunes_removed_accounts_and_preserves_valid_active_agent(self) -> None:
+        self.state.ensure_account_agents(
+            42,
+            {
+                "account4": "account4",
+                "agentopt": "josephcunn",
+                "antigravity": "antigravity",
+            },
+            "account4",
+        )
+        self.state.set_active(42, "antigravity")
+        self.state.update_agent(42, "antigravity", thread_id="thr_agy")
+
+        self.state.ensure_account_agents(
+            42,
+            {
+                "default": "kyaaliya13",
+                "antigravity": "antigravity",
+            },
+            "default",
+        )
+        active, agents = self.state.list_agents(42)
+        self.assertEqual(active, "antigravity")
+        self.assertEqual(
+            {name: agent["account"] for name, agent in agents.items()},
+            {
+                "kyaaliya13": "default",
+                "antigravity": "antigravity",
+            },
+        )
+        self.assertEqual(agents["antigravity"]["thread_id"], "thr_agy")
+
+    def test_pruning_removed_active_account_falls_back_to_default_and_frees_alias(
+        self,
+    ) -> None:
+        self.state.ensure_account_agents(
+            42,
+            {
+                "account4": "kyaaliya13",
+                "antigravity": "antigravity",
+            },
+            "account4",
+        )
+        self.state.set_active(42, "kyaaliya13")
+
+        self.state.ensure_account_agents(
+            42,
+            {
+                "default": "kyaaliya13",
+                "antigravity": "antigravity",
+            },
+            "default",
+        )
+        active, agents = self.state.list_agents(42)
+        self.assertEqual(active, "kyaaliya13")
+        self.assertEqual(agents["kyaaliya13"]["account"], "default")
+        self.assertEqual(set(agents), {"kyaaliya13", "antigravity"})

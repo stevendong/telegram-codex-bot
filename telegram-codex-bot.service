@@ -2,6 +2,8 @@
 Description=Telegram client for local Codex agents
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -10,7 +12,7 @@ Group=ubuntu
 Environment=HOME=/home/ubuntu
 Environment=PYTHONUNBUFFERED=1
 Environment=PATH=/home/ubuntu/.nvm/versions/node/v23.11.1/bin:/home/ubuntu/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-Environment=CODEX_ACCOUNTS=default=/home/ubuntu/.codex,account4=/home/ubuntu/.codex-account-4,agentopt=/home/ubuntu/.codex-agent-opt
+Environment=CODEX_ACCOUNTS=default=/home/ubuntu/.codex
 Environment=CODEX_DEFAULT_ACCOUNT=default
 Environment=ANTIGRAVITY_ENABLED=true
 Environment=ANTIGRAVITY_BIN=/home/ubuntu/.local/bin/agy
