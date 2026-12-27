@@ -309,8 +309,11 @@ class AgentServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(progress["completed_items"], 2)
             self.assertEqual(progress["stage"], "Codex 进度更新")
             self.assertIn("running tests", progress["detail"])
+            self.assertIsNone(service.get_turn_progress(42, "main", task=asyncio.current_task()))
+            self.assertFalse(await service.stop_agent(42, "main", task=asyncio.current_task()))
+            self.assertIsNotNone(service.get_turn_progress(42, "main", task=task))
 
-            stopped = await service.stop_agent(42, "main")
+            stopped = await service.stop_agent(42, "main", task=task)
             stopping = service.get_turn_progress(42, "main")
             result = await asyncio.wait_for(task, timeout=1)
 

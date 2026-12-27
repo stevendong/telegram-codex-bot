@@ -41,8 +41,14 @@ class WeComTests(unittest.IsolatedAsyncioTestCase):
             account_aliases=Mock(return_value={"default": "main"}),
             run_turn=AsyncMock(return_value=TurnResult("completed", "回复")),
             stop_agent=AsyncMock(return_value=True),
+            get_turn_progress=Mock(return_value={
+                "stage": "正在运行命令", "plan_total": 2, "plan_completed": 1,
+                "completed_items": 3, "elapsed_seconds": 8,
+            }),
         )
-        self.api = SimpleNamespace(send_text=AsyncMock())
+        self.api = SimpleNamespace(
+            send_text=AsyncMock(), send_card=AsyncMock(return_value="sent-code"), finish_card=AsyncMock(),
+        )
         self.bot = WeComBot(self.config, self.state, self.service, self.api)
         self.client = TestClient(TestServer(self.bot.make_app()))
         await self.client.start_server()
@@ -73,6 +79,12 @@ class WeComTests(unittest.IsolatedAsyncioTestCase):
             ElementTree.SubElement(message, name).text = value
         encrypted, params = self.encrypted(ElementTree.tostring(message, encoding="utf-8"))
         return await self.client.post(CALLBACK_PATH, params=params, data=f"<xml><Encrypt>{encrypted}</Encrypt></xml>")
+
+    async def press(self, card, key, **fields):
+        return await self.post(
+            MsgType="event", Event="template_card_event", CardType="button_interaction",
+            TaskId=card["task_id"], EventKey=key, **fields,
+        )
 
     async def test_url_verification_checks_signature_and_recipient(self):
         encoded, params = self.encrypted(b"exact challenge")
@@ -122,7 +134,78 @@ class WeComTests(unittest.IsolatedAsyncioTestCase):
         await pending_turn
         self.service.run_turn.assert_awaited_once_with(user_key, "main", "测试")
         self.api.send_text.assert_awaited_with("Member", "回复")
+        self.api.finish_card.assert_awaited_once_with("Member", "sent-code", "已完成")
         self.assertEqual(self.state.list_agents(123), (None, {}))
+
+    async def test_card_stop_matches_only_the_original_task_and_dedups_clicks(self):
+        release = asyncio.Event()
+
+        async def run_turn(*args):
+            await release.wait()
+            return TurnResult("interrupted", "回复")
+
+        self.service.run_turn.side_effect = run_turn
+        self.assertEqual((await self.post()).status, 200)
+        pending, = self.bot.tasks
+        card = self.api.send_card.await_args.args[1]
+        task_card = self.bot.task_cards[card["task_id"]]
+
+        self.assertEqual((await self.press(card, "progress", ResponseCode="progress-click")).status, 200)
+        await asyncio.gather(*(self.bot.tasks - {pending}))
+        self.service.get_turn_progress.assert_called_once_with(task_card.user_id, "main", task=task_card.turn)
+        self.assertIn("计划进度 1/2", self.api.send_text.await_args.args[1])
+
+        self.assertEqual((await self.press(card, "stop", ResponseCode="outsider", FromUserName="outsider")).status, 200)
+        self.service.stop_agent.assert_not_called()
+
+        self.assertEqual((await self.press(card, "stop", ResponseCode="click-code")).status, 200)
+        await asyncio.gather(*(self.bot.tasks - {pending}))
+        self.service.stop_agent.assert_awaited_once_with(task_card.user_id, "main", task=task_card.turn)
+        self.assertEqual((await self.press(card, "stop", ResponseCode="click-code")).status, 200)
+        self.assertEqual(self.bot.tasks, {pending})
+
+        release.set()
+        await pending
+        self.assertEqual((await self.press(card, "stop", ResponseCode="expired-click")).status, 200)
+        await asyncio.gather(*self.bot.tasks)
+        self.assertEqual(self.service.stop_agent.await_count, 1)
+        self.api.finish_card.assert_awaited_once_with("Member", "sent-code", "已中止")
+        self.api.send_text.assert_awaited_with("Member", "这条任务已结束或卡片已过期。")
+
+    async def test_help_card_opens_the_agent_picker_and_selects_an_agent(self):
+        self.assertEqual((await self.post(Content="/help")).status, 200)
+        await asyncio.gather(*self.bot.tasks)
+        user_key = "wecom:ww-test:1000001:member"
+        self.state.create_agent(user_key, "another")
+        menu = self.api.send_card.await_args.args[1]
+        self.assertEqual((await self.press(menu, "agents", ResponseCode="agent-picker")).status, 200)
+        await asyncio.gather(*self.bot.tasks)
+        picker = self.api.send_card.await_args.args[1]
+        self.assertIn("agent:main", [option["key"] for option in picker["button_list"]])
+        self.assertEqual((await self.press(picker, "agent:main", ResponseCode="select-main")).status, 200)
+        await asyncio.gather(*self.bot.tasks)
+        self.assertEqual(self.state.get_active_name(user_key), "main")
+
+    async def test_template_card_payload_and_update(self):
+        client = WeComAPI(self.config, None)
+        client._request = AsyncMock(side_effect=[
+            {"errcode": 0, "access_token": "token", "expires_in": 7200},
+            {"errcode": 0, "response_code": "card-code"},
+            {"errcode": 0},
+        ])
+        card = {"card_type": "button_interaction", "task_id": "card-id"}
+        self.assertEqual(await client.send_card("Member", card), "card-code")
+        await client.finish_card("Member", "card-code", "已完成")
+        send, update = client._request.await_args_list[1:]
+        self.assertEqual(send.args, ("POST", "message/send"))
+        self.assertEqual(send.kwargs["json"], {
+            "touser": "Member", "agentid": 1000001, "msgtype": "template_card", "template_card": card,
+        })
+        self.assertEqual(update.args, ("POST", "message/update_template_card"))
+        self.assertEqual(update.kwargs["json"], {
+            "userids": ["Member"], "agentid": 1000001, "response_code": "card-code",
+            "button": {"replace_name": "已完成"},
+        })
 
     async def test_allowlist_and_application_isolation(self):
         self.assertEqual((await self.post(FromUserName="outsider")).status, 200)
@@ -147,6 +230,7 @@ class WeComTests(unittest.IsolatedAsyncioTestCase):
         parts = list(split_utf8(text))
         self.assertEqual("".join(parts), text)
         self.assertTrue(all(len(part.encode()) <= 2048 for part in parts))
+        self.assertEqual(list(split_utf8("第一段\n\n下一段", 13)), ["第一段\n\n", "下一段"])
         await client.send_text("Member", text)
         calls = client._request.await_args_list
         self.assertEqual(calls[1].kwargs["params"], {"access_token": "first"})

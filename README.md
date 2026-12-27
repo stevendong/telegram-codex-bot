@@ -116,7 +116,7 @@ systemd 服务以 `ubuntu` 用户运行，分别复用 `CODEX_ACCOUNTS` 中配�
 
 ## 企业微信自建应用
 
-企微应用私聊可提交纯文本任务、继续多轮对话、创建或切换 Agent、查看状态、清除上下文和停止任务。发送 `/help` 查看命令。企微对话按企业、应用和成员 UserID 保存，使用现有 Codex 账号，Telegram 与企微各自维护所选 Agent 和会话上下文。
+企微应用私聊可提交文本任务、继续多轮对话、创建或切换 Agent、查看状态、清除上下文和停止任务。发送 `/help` 打开操作卡，发送 `/agents` 可点击切换 Agent。执行中可在任务卡上查看进度或中止该次任务，任务结束时卡片会更新状态。斜杠命令仍可直接发送。Codex 答复通过保密文本发送，长回复优先沿段落或换行拆分。企微对话按企业、应用和成员 UserID 保存，使用现有 Codex 账号，Telegram 与企微各自维护所选 Agent 和会话上下文。
 
 1. 在企微管理后台创建自建应用，将可见范围限定到需要控制服务器的成员。记录企业 ID、应用 AgentId、应用 Secret 和成员 UserID。把服务器实际公网出口 IP 添加到应用的「企业可信 IP」。
 2. 安装 `wecom` 可选依赖，使 systemd 使用装有这些依赖的 Python 环境。如果使用独立虚拟环境，在项目目录运行 `python3 -m venv .venv`，再运行 `.venv/bin/python -m pip install '.[wecom]'`。随后将 systemd 的 `ExecStart` 设为 `/data/telegram-codex-bot/.venv/bin/python -m telegram_codex_bot`。

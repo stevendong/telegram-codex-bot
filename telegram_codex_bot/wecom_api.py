@@ -133,18 +133,24 @@ def decrypt_callback(
 
 
 def split_utf8(text: str, limit: int = 2048) -> Iterator[str]:
-    part: list[str] = []
-    size = 0
-    for char in text:
-        char_size = len(char.encode("utf-8"))
-        if size + char_size > limit:
-            yield "".join(part)
-            part = []
-            size = 0
-        part.append(char)
-        size += char_size
-    if part:
-        yield "".join(part)
+    data = text.encode()
+    start = 0
+    while start < len(data):
+        end = min(start + limit, len(data))
+        if end < len(data):
+            while end > start and data[end] & 0xC0 == 0x80:
+                end -= 1
+            if end == start:
+                raise ValueError("Message limit is smaller than a UTF-8 character")
+            midpoint = start + (end - start) // 2
+            paragraph = data.rfind(b"\n\n", midpoint, end)
+            newline = data.rfind(b"\n", midpoint, end)
+            if paragraph >= midpoint:
+                end = paragraph + 2
+            elif newline >= midpoint:
+                end = newline + 1
+        yield data[start:end].decode()
+        start = end
 
 
 class WeComError(RuntimeError):
@@ -192,19 +198,35 @@ class WeComAPI:
 
     async def send_text(self, user_id: str, text: str) -> None:
         for part in split_utf8(text):
-            payload = {
-                "touser": user_id, "agentid": self.config.agent_id,
-                "msgtype": "text", "text": {"content": part}, "safe": 1,
-            }
-            token = await self._access_token()
-            result = await self._request("POST", "message/send", params={"access_token": token}, json=payload)
-            if result.get("errcode") in (40014, 42001):
-                token = await self._access_token(invalid_token=token)
-                result = await self._request("POST", "message/send", params={"access_token": token}, json=payload)
-            code = result.get("errcode")
-            if code == 60020:
-                raise WeComError("WeCom message/send rejected the server's egress IP (60020)")
-            if code == 81013 or result.get("invaliduser") or result.get("unlicenseduser"):
-                raise WeComError(f"WeCom message/send rejected the recipient ({code}); check app visibility")
-            if code != 0:
-                raise WeComError(f"WeCom message/send failed ({code})")
+            await self._send("message/send", {
+                "touser": user_id, "msgtype": "text", "text": {"content": part}, "safe": 1,
+            })
+
+    async def send_card(self, user_id: str, card: dict[str, Any]) -> str | None:
+        result = await self._send("message/send", {
+            "touser": user_id, "msgtype": "template_card", "template_card": card,
+        })
+        code = result.get("response_code")
+        return code if isinstance(code, str) and code else None
+
+    async def finish_card(self, user_id: str, response_code: str, label: str) -> None:
+        await self._send("message/update_template_card", {
+            "userids": [user_id], "response_code": response_code,
+            "button": {"replace_name": label},
+        })
+
+    async def _send(self, endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
+        payload = {**payload, "agentid": self.config.agent_id}
+        token = await self._access_token()
+        result = await self._request("POST", endpoint, params={"access_token": token}, json=payload)
+        if result.get("errcode") in (40014, 42001):
+            token = await self._access_token(invalid_token=token)
+            result = await self._request("POST", endpoint, params={"access_token": token}, json=payload)
+        code = result.get("errcode")
+        if code == 60020:
+            raise WeComError(f"WeCom {endpoint} rejected the server's egress IP (60020)")
+        if code == 81013 or result.get("invaliduser") or result.get("unlicenseduser"):
+            raise WeComError(f"WeCom {endpoint} rejected the recipient ({code}); check app visibility")
+        if code != 0:
+            raise WeComError(f"WeCom {endpoint} failed ({code})")
+        return result

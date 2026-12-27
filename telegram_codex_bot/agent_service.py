@@ -56,6 +56,7 @@ class TurnResult:
 @dataclass(slots=True)
 class _TurnRun:
     done: asyncio.Future[dict[str, Any]]
+    task: asyncio.Task[TurnResult] | None = None
     turn_id: str | None = None
     final_messages: list[str] = field(default_factory=list)
     deltas: list[str] = field(default_factory=list)
@@ -589,7 +590,7 @@ class AgentService:
         lock = self._locks.setdefault((user_id, name), asyncio.Lock())
         async with lock, self._semaphore:
             loop = asyncio.get_running_loop()
-            run = _TurnRun(done=loop.create_future())
+            run = _TurnRun(done=loop.create_future(), task=asyncio.current_task())
             agent_key = (user_id, name)
             self._agent_runs[agent_key] = run
             self.state.update_agent(
@@ -681,10 +682,10 @@ class AgentService:
                     self._agent_runs.pop(agent_key, None)
 
     def get_turn_progress(
-        self, user_id: UserKey, name: str
+        self, user_id: UserKey, name: str, *, task: asyncio.Task[TurnResult] | None = None,
     ) -> dict[str, Any] | None:
         run = self._agent_runs.get((user_id, normalize_agent_name(name)))
-        if not run:
+        if not run or (task is not None and run.task is not task):
             return None
         return {
             "stage": run.stage,
@@ -696,13 +697,15 @@ class AgentService:
             "stop_requested": run.stop_requested,
         }
 
-    async def stop_agent(self, user_id: UserKey, name: str) -> bool:
+    async def stop_agent(
+        self, user_id: UserKey, name: str, *, task: asyncio.Task[TurnResult] | None = None,
+    ) -> bool:
         name = normalize_agent_name(name)
         agent = self.state.get_agent(user_id, name)
         if not agent:
             raise KeyError(name)
         run = self._agent_runs.get((user_id, name))
-        if not run or run.done.done():
+        if not run or run.done.done() or (task is not None and run.task is not task):
             return False
         if run.stop_requested:
             return True
