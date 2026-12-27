@@ -21,7 +21,7 @@
 - systemd 不额外限制主机文件系统、网络或 `sudo`，可操作整台服务器
 - 未预期的提权、文件修改审批和 MCP 征询默认拒绝
 - 原子化状态持久化和 systemd 常驻
-- 纯 Python 标准库，无额外 pip 依赖
+- Telegram 入口只使用 Python 标准库。企业微信入口使用可选依赖。
 
 ## Telegram 命令
 
@@ -113,6 +113,18 @@ sudo journalctl -u telegram-codex-bot -f
 ```
 
 systemd 服务以 `ubuntu` 用户运行，分别复用 `CODEX_ACCOUNTS` 中配置的现有登录。服务允许 Codex 像交互式 `codex --yolo` 一样访问主机，并可使用该用户已有的免密 `sudo` 权限。不要把同一个正在终端中执行任务的 thread 再导入机器人并同时操作。
+
+## 企业微信自建应用
+
+企微应用私聊可提交纯文本任务、继续多轮对话、创建或切换 Agent、查看状态、清除上下文和停止任务。发送 `/help` 查看命令。企微对话按企业、应用和成员 UserID 保存，使用现有 Codex 账号，Telegram 与企微各自维护所选 Agent 和会话上下文。
+
+1. 在企微管理后台创建自建应用，将可见范围限定到需要控制服务器的成员。记录企业 ID、应用 AgentId、应用 Secret 和成员 UserID。把服务器实际公网出口 IP 添加到应用的「企业可信 IP」。
+2. 安装 `wecom` 可选依赖，使 systemd 使用装有这些依赖的 Python 环境。如果使用独立虚拟环境，在项目目录运行 `python3 -m venv .venv`，再运行 `.venv/bin/python -m pip install '.[wecom]'`。随后将 systemd 的 `ExecStart` 设为 `/data/telegram-codex-bot/.venv/bin/python -m telegram_codex_bot`。
+3. 在 `/etc/telegram-codex-bot.env` 按示例配置 `WECOM_*`。在企微「接收消息」页面生成 Token 和 EncodingAESKey，并将两者填入服务端。确认成员 UserID 白名单后，设置 `WECOM_ENABLED=true` 并重启服务。企微白名单中的成员拥有与现有机器人相同的主机操作权限。环境文件保持 `0600`。
+4. 将公开 HTTPS 的 `/wecom/callback` 反代至 `WECOM_BIND_HOST:WECOM_BIND_PORT`。本机反代可使用默认的 `127.0.0.1:8766`。若反代运行在 Docker 内，将 `WECOM_BIND_HOST` 设为反代所在 Docker 网桥的宿主机地址。只转发这个路径上的 GET 和 POST。
+5. 把 `https://<回调域名>/wecom/callback` 填入企微「接收消息」并保存。通过 URL 校验后，从白名单成员账号给应用发送 `/help`，再发送一条普通文本，检查异步回复及后续消息上下文。
+
+回调使用企微签名和加密校验，收到消息后立即确认，答复通过应用消息接口异步发送。按 MsgId 去重可覆盖企微重试。长回复按 UTF-8 字节数分段。回调验签与主动回复分别见 [企微回调配置](https://developer.work.weixin.qq.com/document/path/90930) 和 [发送应用消息](https://developer.work.weixin.qq.com/document/path/90236)。
 
 ## 手动运行
 

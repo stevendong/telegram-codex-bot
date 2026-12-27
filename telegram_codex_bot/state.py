@@ -10,12 +10,15 @@ from pathlib import Path
 from typing import Any
 
 
+UserKey = int | str
+
+
 def now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
 class StateStore:
-    """Small atomic JSON store for Telegram aliases and Codex thread IDs."""
+    """Small atomic JSON store for channel-specific aliases and Codex thread IDs."""
 
     def __init__(self, path: Path):
         self.path = path
@@ -57,11 +60,11 @@ class StateStore:
             if os.path.exists(tmp_name):
                 os.unlink(tmp_name)
 
-    def _user_locked(self, user_id: int) -> dict[str, Any]:
+    def _user_locked(self, user_id: UserKey) -> dict[str, Any]:
         users = self._data["users"]
         return users.setdefault(str(user_id), {"active_agent": None, "agents": {}})
 
-    def ensure_default(self, user_id: int, default_account: str = "default") -> None:
+    def ensure_default(self, user_id: UserKey, default_account: str = "default") -> None:
         with self._lock:
             user = self._user_locked(user_id)
             if not user["agents"]:
@@ -84,7 +87,7 @@ class StateStore:
 
     def ensure_account_agents(
         self,
-        user_id: int,
+        user_id: UserKey,
         account_aliases: dict[str, str],
         default_account: str,
     ) -> None:
@@ -197,7 +200,7 @@ class StateStore:
 
     def create_agent(
         self,
-        user_id: int,
+        user_id: UserKey,
         name: str,
         thread_id: str | None = None,
         *,
@@ -224,22 +227,22 @@ class StateStore:
             user["active_agent"] = name
             self._save_locked()
 
-    def list_agents(self, user_id: int) -> tuple[str | None, dict[str, dict[str, Any]]]:
+    def list_agents(self, user_id: UserKey) -> tuple[str | None, dict[str, dict[str, Any]]]:
         with self._lock:
             user = self._user_locked(user_id)
             return user["active_agent"], copy.deepcopy(user["agents"])
 
-    def get_active_name(self, user_id: int) -> str:
+    def get_active_name(self, user_id: UserKey) -> str:
         self.ensure_default(user_id)
         with self._lock:
             return str(self._user_locked(user_id)["active_agent"])
 
-    def get_agent(self, user_id: int, name: str) -> dict[str, Any] | None:
+    def get_agent(self, user_id: UserKey, name: str) -> dict[str, Any] | None:
         with self._lock:
             agent = self._user_locked(user_id)["agents"].get(name)
             return copy.deepcopy(agent) if agent else None
 
-    def set_active(self, user_id: int, name: str) -> None:
+    def set_active(self, user_id: UserKey, name: str) -> None:
         with self._lock:
             user = self._user_locked(user_id)
             if name not in user["agents"]:
@@ -247,7 +250,7 @@ class StateStore:
             user["active_agent"] = name
             self._save_locked()
 
-    def update_agent(self, user_id: int, name: str, **changes: Any) -> None:
+    def update_agent(self, user_id: UserKey, name: str, **changes: Any) -> None:
         with self._lock:
             agent = self._user_locked(user_id)["agents"].get(name)
             if agent is None:
@@ -256,7 +259,7 @@ class StateStore:
             agent["updated_at"] = now_iso()
             self._save_locked()
 
-    def rename_agent(self, user_id: int, old: str, new: str) -> None:
+    def rename_agent(self, user_id: UserKey, old: str, new: str) -> None:
         with self._lock:
             user = self._user_locked(user_id)
             if old not in user["agents"]:
@@ -268,7 +271,7 @@ class StateStore:
                 user["active_agent"] = new
             self._save_locked()
 
-    def detach_agent(self, user_id: int, name: str) -> dict[str, Any]:
+    def detach_agent(self, user_id: UserKey, name: str) -> dict[str, Any]:
         with self._lock:
             user = self._user_locked(user_id)
             if name not in user["agents"]:
@@ -278,6 +281,26 @@ class StateStore:
                 user["active_agent"] = next(iter(user["agents"]), None)
             self._save_locked()
             return copy.deepcopy(removed)
+
+    def accept_wecom_message(self, user_id: str, message_id: str, now: int) -> bool:
+        """Record delivery before acknowledging it, including across restarts."""
+        with self._lock:
+            previous = self._data.get("wecom_messages", {})
+            key = f"{user_id}:{message_id}"
+            if key in previous and previous[key] > now - 600:
+                return False
+            recent = {
+                message: received_at for message, received_at in previous.items()
+                if received_at > now - 600
+            }
+            recent[key] = now
+            self._data["wecom_messages"] = recent
+            try:
+                self._save_locked()
+            except OSError:
+                self._data["wecom_messages"] = previous
+                raise
+            return True
 
     def get_telegram_offset(self) -> int:
         with self._lock:

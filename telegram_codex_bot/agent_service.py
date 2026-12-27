@@ -12,7 +12,7 @@ from typing import Any
 from .app_server import AppServerError, CodexAppServer
 from .config import Config
 from .context_usage import normalize_context_usage, read_context_usage
-from .state import StateStore
+from .state import StateStore, UserKey
 
 AGENT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+@-]{0,31}$")
 LOG = logging.getLogger(__name__)
@@ -88,8 +88,8 @@ class AgentService:
         self._loaded_threads: set[tuple[str, str]] = set()
         self._context_usage: dict[tuple[str, str], dict[str, int | None]] = {}
         self._runs: dict[tuple[str, str], _TurnRun] = {}
-        self._agent_runs: dict[tuple[int, str], _TurnRun] = {}
-        self._locks: dict[tuple[int, str], asyncio.Lock] = {}
+        self._agent_runs: dict[tuple[UserKey, str], _TurnRun] = {}
+        self._locks: dict[tuple[UserKey, str], asyncio.Lock] = {}
         self._rate_limit_locks = {account: asyncio.Lock() for account in apps}
         self._semaphore = asyncio.Semaphore(config.max_parallel_turns)
         self._account_aliases = {name: name for name in apps}
@@ -200,7 +200,7 @@ class AgentService:
         return status
 
     async def get_agent_context(
-        self, user_id: int, name: str
+        self, user_id: UserKey, name: str
     ) -> dict[str, int | None] | None:
         agent = self.state.get_agent(user_id, name)
         if not agent or not agent.get("thread_id"):
@@ -305,7 +305,7 @@ class AgentService:
                 return models
 
     async def set_agent_model(
-        self, user_id: int, name: str, raw_model: str
+        self, user_id: UserKey, name: str, raw_model: str
     ) -> str | None:
         agent = self.state.get_agent(user_id, name)
         if not agent:
@@ -348,7 +348,7 @@ class AgentService:
         return model
 
     async def set_agent_effort(
-        self, user_id: int, name: str, raw_effort: str
+        self, user_id: UserKey, name: str, raw_effort: str
     ) -> str | None:
         agent = self.state.get_agent(user_id, name)
         if not agent:
@@ -397,7 +397,7 @@ class AgentService:
         return effort
 
     async def set_agent_fast(
-        self, user_id: int, name: str, raw_mode: str
+        self, user_id: UserKey, name: str, raw_mode: str
     ) -> bool:
         agent = self.state.get_agent(user_id, name)
         if not agent:
@@ -451,7 +451,7 @@ class AgentService:
 
     async def create_agent(
         self,
-        user_id: int,
+        user_id: UserKey,
         raw_name: str,
         account: str | None = None,
     ) -> str:
@@ -470,7 +470,7 @@ class AgentService:
 
     async def import_agent(
         self,
-        user_id: int,
+        user_id: UserKey,
         raw_name: str,
         thread_id: str,
         account: str | None = None,
@@ -488,7 +488,7 @@ class AgentService:
         )
         return name
 
-    async def fork_agent(self, user_id: int, raw_name: str) -> str:
+    async def fork_agent(self, user_id: UserKey, raw_name: str) -> str:
         name = normalize_agent_name(raw_name)
         if self.state.get_agent(user_id, name):
             raise ValueError(f"Agent 已存在：{name}")
@@ -530,7 +530,7 @@ class AgentService:
 
     async def switch_agent_thread(
         self,
-        user_id: int,
+        user_id: UserKey,
         name: str,
         account: str,
         thread_id: str,
@@ -584,7 +584,7 @@ class AgentService:
                 self._loaded_threads.discard((account, str(old_thread_id)))
             return outcome
 
-    async def run_turn(self, user_id: int, name: str, text: str) -> TurnResult:
+    async def run_turn(self, user_id: UserKey, name: str, text: str) -> TurnResult:
         name = normalize_agent_name(name)
         lock = self._locks.setdefault((user_id, name), asyncio.Lock())
         async with lock, self._semaphore:
@@ -681,7 +681,7 @@ class AgentService:
                     self._agent_runs.pop(agent_key, None)
 
     def get_turn_progress(
-        self, user_id: int, name: str
+        self, user_id: UserKey, name: str
     ) -> dict[str, Any] | None:
         run = self._agent_runs.get((user_id, normalize_agent_name(name)))
         if not run:
@@ -696,7 +696,7 @@ class AgentService:
             "stop_requested": run.stop_requested,
         }
 
-    async def stop_agent(self, user_id: int, name: str) -> bool:
+    async def stop_agent(self, user_id: UserKey, name: str) -> bool:
         name = normalize_agent_name(name)
         agent = self.state.get_agent(user_id, name)
         if not agent:
@@ -719,7 +719,7 @@ class AgentService:
         )
         return True
 
-    async def clear_agent_context(self, user_id: int, name: str) -> bool:
+    async def clear_agent_context(self, user_id: UserKey, name: str) -> bool:
         """Replace the current thread with a fresh session, preserving settings."""
         name = normalize_agent_name(name)
         lock = self._locks.setdefault((user_id, name), asyncio.Lock())
@@ -754,7 +754,7 @@ class AgentService:
                 self._loaded_threads.discard((account, str(old_thread_id)))
             return bool(old_thread_id)
 
-    async def purge_agent(self, user_id: int, name: str) -> None:
+    async def purge_agent(self, user_id: UserKey, name: str) -> None:
         agent = self.state.get_agent(user_id, name)
         if not agent:
             raise KeyError(name)
@@ -769,7 +769,7 @@ class AgentService:
             self._loaded_threads.discard((account, thread_id))
         self.state.detach_agent(user_id, name)
 
-    async def _ensure_thread(self, user_id: int, name: str) -> tuple[str, str]:
+    async def _ensure_thread(self, user_id: UserKey, name: str) -> tuple[str, str]:
         agent = self.state.get_agent(user_id, name)
         if not agent:
             raise KeyError(name)

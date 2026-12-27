@@ -3,12 +3,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
+from contextlib import AsyncExitStack
 
 from .agent_service import AgentService
 from .antigravity_server import AntigravityAppServer
 from .app_server import CodexAppServer
 from .bot import BOT_COMMANDS, TelegramCodexBot
-from .config import Config
+from .config import Config, _env_bool
 from .state import StateStore
 from .telegram_api import TelegramAPI, TelegramError
 
@@ -55,7 +56,15 @@ async def async_main() -> None:
             await telegram.configure_command_menu(BOT_COMMANDS)
         except TelegramError:
             LOG.exception("Could not update Telegram command menu")
-        await bot.run(stop_event)
+        async with AsyncExitStack() as transports:
+            if _env_bool("WECOM_ENABLED"):
+                try:
+                    from .wecom_bot import serve_wecom
+
+                    await transports.enter_async_context(serve_wecom(state, service))
+                except (ImportError, ValueError, OSError) as exc:
+                    LOG.error("Could not start WeCom callback: %s", exc)
+            await bot.run(stop_event)
     finally:
         await asyncio.gather(
             *(app.close() for app in apps.values()), return_exceptions=True
