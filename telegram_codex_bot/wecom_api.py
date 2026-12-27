@@ -21,44 +21,24 @@ API_ROOT = "https://qyapi.weixin.qq.com/cgi-bin"
 
 
 @dataclass(frozen=True, slots=True)
-class WeComConfig:
+class WeComCallbackConfig:
     corp_id: str
-    agent_id: int
-    secret: str = field(repr=False)
     token: str = field(repr=False)
     aes_key: bytes = field(repr=False)
-    allowed_users: frozenset[str]
     bind_host: str
     bind_port: int
 
     @classmethod
-    def from_env(cls) -> WeComConfig:
-        def required(name: str) -> str:
-            value = os.getenv(name, "").strip()
-            if not value:
-                raise ValueError(f"{name} is required")
-            return value
-
-        corp_id = required("WECOM_CORP_ID")
-        agent_id = required("WECOM_AGENT_ID")
-        secret = required("WECOM_APP_SECRET")
-        token = required("WECOM_CALLBACK_TOKEN")
-        encoded_key = required("WECOM_ENCODING_AES_KEY")
-        allowed_users = frozenset(
-            item.strip().lower()
-            for item in required("WECOM_ALLOWED_USER_IDS").split(",")
-            if item.strip()
-        )
+    def from_env(cls) -> WeComCallbackConfig:
+        corp_id = _required("WECOM_CORP_ID")
+        token = _required("WECOM_CALLBACK_TOKEN")
+        encoded_key = _required("WECOM_ENCODING_AES_KEY")
         if not re.fullmatch(r"[A-Za-z0-9_-]+", corp_id):
             raise ValueError("Invalid WECOM_CORP_ID")
-        if not re.fullmatch(r"[0-9]{1,16}", agent_id) or int(agent_id) == 0:
-            raise ValueError("Invalid WECOM_AGENT_ID")
         if not re.fullmatch(r"[A-Za-z0-9]{1,32}", token):
             raise ValueError("Invalid WECOM_CALLBACK_TOKEN")
         if not re.fullmatch(r"[A-Za-z0-9+/]{43}", encoded_key):
             raise ValueError("Invalid WECOM_ENCODING_AES_KEY")
-        if not allowed_users or any(not valid_user_id(user) for user in allowed_users):
-            raise ValueError("WECOM_ALLOWED_USER_IDS must contain valid member UserIDs")
         bind_host = os.getenv("WECOM_BIND_HOST", "127.0.0.1").strip()
         try:
             address = ip_address(bind_host)
@@ -72,11 +52,38 @@ class WeComConfig:
                 raise ValueError
         except ValueError:
             raise ValueError("Invalid WECOM_BIND_PORT") from None
-        return cls(
-            corp_id, int(agent_id), secret, token,
-            base64.b64decode(encoded_key + "=", validate=True),
-            allowed_users, bind_host, bind_port,
+        return cls(corp_id, token, base64.b64decode(encoded_key + "=", validate=True), bind_host, bind_port)
+
+
+@dataclass(frozen=True, slots=True)
+class WeComConfig:
+    callback: WeComCallbackConfig
+    agent_id: int
+    secret: str = field(repr=False)
+    allowed_users: frozenset[str]
+
+    @classmethod
+    def from_env(cls) -> WeComConfig:
+        callback = WeComCallbackConfig.from_env()
+        agent_id = _required("WECOM_AGENT_ID")
+        secret = _required("WECOM_APP_SECRET")
+        allowed_users = frozenset(
+            item.strip().lower()
+            for item in _required("WECOM_ALLOWED_USER_IDS").split(",")
+            if item.strip()
         )
+        if not re.fullmatch(r"[0-9]{1,16}", agent_id) or int(agent_id) == 0:
+            raise ValueError("Invalid WECOM_AGENT_ID")
+        if not allowed_users or any(not valid_user_id(user) for user in allowed_users):
+            raise ValueError("WECOM_ALLOWED_USER_IDS must contain valid member UserIDs")
+        return cls(callback, int(agent_id), secret, allowed_users)
+
+
+def _required(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise ValueError(f"{name} is required")
+    return value
 
 
 def valid_user_id(value: str) -> bool:
@@ -97,7 +104,7 @@ def parse_xml(data: bytes) -> ElementTree.Element:
 
 
 def decrypt_callback(
-    config: WeComConfig, encrypted: str, signature: str, timestamp: str, nonce: str,
+    config: WeComCallbackConfig, encrypted: str, signature: str, timestamp: str, nonce: str,
 ) -> bytes:
     if not re.fullmatch(r"[0-9]{1,12}", timestamp) or abs(time.time() - int(timestamp)) > 300:
         raise ValueError("Invalid callback timestamp")
@@ -172,7 +179,7 @@ class WeComAPI:
             if time.monotonic() < self._expires_at:
                 return self._token
             result = await self._request("GET", "gettoken", params={
-                "corpid": self.config.corp_id, "corpsecret": self.config.secret,
+                "corpid": self.config.callback.corp_id, "corpsecret": self.config.secret,
             })
             code = result.get("errcode")
             token = result.get("access_token")

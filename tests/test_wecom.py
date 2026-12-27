@@ -9,7 +9,7 @@ import unittest
 from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 from xml.etree import ElementTree
 
 if find_spec("aiohttp") is None or find_spec("cryptography") is None:
@@ -21,8 +21,10 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from telegram_codex_bot.agent_service import TurnResult
 from telegram_codex_bot.state import StateStore
-from telegram_codex_bot.wecom_api import CALLBACK_PATH, WeComAPI, WeComConfig, split_utf8
-from telegram_codex_bot.wecom_bot import WeComBot
+from telegram_codex_bot.wecom_api import (
+    CALLBACK_PATH, WeComAPI, WeComCallbackConfig, WeComConfig, split_utf8,
+)
+from telegram_codex_bot.wecom_bot import WeComBot, make_verification_app
 
 
 class WeComTests(unittest.IsolatedAsyncioTestCase):
@@ -30,10 +32,10 @@ class WeComTests(unittest.IsolatedAsyncioTestCase):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
         self.state = StateStore(Path(workspace.name) / "state.json")
-        self.config = WeComConfig(
-            "ww-test", 1000001, "app-secret", "callback-token", b"k" * 32,
-            frozenset({"member"}), "127.0.0.1", 8766,
+        self.callback_config = WeComCallbackConfig(
+            "ww-test", "callbacktoken", b"k" * 32, "127.0.0.1", 8766,
         )
+        self.config = WeComConfig(self.callback_config, 1000001, "app-secret", frozenset({"member"}))
         self.service = SimpleNamespace(
             config=SimpleNamespace(default_account="default"),
             account_aliases=Mock(return_value={"default": "main"}),
@@ -49,20 +51,21 @@ class WeComTests(unittest.IsolatedAsyncioTestCase):
 
     def encrypted(self, plain: bytes, recipient: str | None = None):
         raw = b"r" * 16 + len(plain).to_bytes(4, "big") + plain
-        raw += (recipient or self.config.corp_id).encode()
+        raw += (recipient or self.callback_config.corp_id).encode()
         padder = padding.PKCS7(256).padder()
-        encryptor = Cipher(algorithms.AES(self.config.aes_key), modes.CBC(self.config.aes_key[:16])).encryptor()
+        key = self.callback_config.aes_key
+        encryptor = Cipher(algorithms.AES(key), modes.CBC(key[:16])).encryptor()
         data = encryptor.update(padder.update(raw) + padder.finalize()) + encryptor.finalize()
         encrypted = base64.b64encode(data).decode()
         timestamp, nonce = str(int(time.time())), "1234"
-        signed = "".join(sorted((self.config.token, timestamp, nonce, encrypted)))
+        signed = "".join(sorted((self.callback_config.token, timestamp, nonce, encrypted)))
         return encrypted, {"timestamp": timestamp, "nonce": nonce,
                            "msg_signature": hashlib.sha1(signed.encode()).hexdigest()}
 
     async def post(self, **fields):
         message = ElementTree.Element("xml")
         values = {
-            "ToUserName": self.config.corp_id, "MsgType": "text", "FromUserName": "Member",
+            "ToUserName": self.callback_config.corp_id, "MsgType": "text", "FromUserName": "Member",
             "Content": "测试", "MsgId": "123", "AgentID": str(self.config.agent_id),
             **fields,
         }
@@ -81,6 +84,20 @@ class WeComTests(unittest.IsolatedAsyncioTestCase):
         encoded, params = self.encrypted(b"challenge", recipient="another-corp")
         response = await self.client.get(CALLBACK_PATH, params={"echostr": encoded, **params})
         self.assertEqual(response.status, 403)
+
+    async def test_verification_only_requires_no_message_credentials_and_rejects_posts(self):
+        with patch.dict("os.environ", {
+            "WECOM_CORP_ID": self.callback_config.corp_id,
+            "WECOM_CALLBACK_TOKEN": self.callback_config.token,
+            "WECOM_ENCODING_AES_KEY": base64.b64encode(self.callback_config.aes_key).decode()[:-1],
+        }, clear=True):
+            config = WeComCallbackConfig.from_env()
+        encoded, params = self.encrypted(b"setup challenge")
+        async with TestClient(TestServer(make_verification_app(config))) as client:
+            response = await client.get(CALLBACK_PATH, params={"echostr": encoded, **params})
+            self.assertEqual(response.status, 200)
+            self.assertEqual(await response.read(), b"setup challenge")
+            self.assertEqual((await client.post(CALLBACK_PATH, data="<xml/>")).status, 405)
 
     async def test_text_callback_and_dedup_across_reload(self):
         release = asyncio.Event()

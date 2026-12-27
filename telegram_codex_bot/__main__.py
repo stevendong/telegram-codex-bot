@@ -57,11 +57,14 @@ async def async_main() -> None:
         except TelegramError:
             LOG.exception("Could not update Telegram command menu")
         async with AsyncExitStack() as transports:
-            if _env_bool("WECOM_ENABLED"):
+            wecom_enabled = _env_bool("WECOM_ENABLED")
+            if wecom_enabled or _env_bool("WECOM_VERIFY_ONLY"):
                 try:
                     from .wecom_bot import serve_wecom
 
-                    await transports.enter_async_context(serve_wecom(state, service))
+                    await transports.enter_async_context(
+                        serve_wecom(state, service, verification_only=not wecom_enabled)
+                    )
                 except (ImportError, ValueError, OSError) as exc:
                     LOG.error("Could not start WeCom callback: %s", exc)
             await bot.run(stop_event)

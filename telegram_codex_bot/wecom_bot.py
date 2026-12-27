@@ -15,6 +15,7 @@ from .state import StateStore
 from .wecom_api import (
     CALLBACK_PATH,
     WeComAPI,
+    WeComCallbackConfig,
     WeComConfig,
     WeComError,
     decrypt_callback,
@@ -35,6 +36,26 @@ HELP = """Codex · 企业微信
 /help — 显示帮助"""
 
 
+def _decrypt_request(config: WeComCallbackConfig, request: web.Request, encrypted: str) -> bytes:
+    return decrypt_callback(
+        config, encrypted, request.query["msg_signature"],
+        request.query["timestamp"], request.query["nonce"],
+    )
+
+
+def make_verification_app(config: WeComCallbackConfig) -> web.Application:
+    async def verify_url(request: web.Request) -> web.Response:
+        try:
+            data = _decrypt_request(config, request, request.query["echostr"])
+        except (KeyError, ValueError):
+            raise web.HTTPForbidden() from None
+        return web.Response(body=data, content_type="text/plain")
+
+    app = web.Application(client_max_size=64 * 1024, handler_args={"auto_decompress": False})
+    app.router.add_get(CALLBACK_PATH, verify_url, allow_head=False)
+    return app
+
+
 class WeComBot:
     def __init__(
         self, config: WeComConfig, state: StateStore, service: AgentService, api: WeComAPI,
@@ -46,32 +67,23 @@ class WeComBot:
         self.tasks: set[asyncio.Task[None]] = set()
 
     def make_app(self) -> web.Application:
-        app = web.Application(client_max_size=64 * 1024, handler_args={"auto_decompress": False})
-        app.router.add_get(CALLBACK_PATH, self.callback, allow_head=False)
+        app = make_verification_app(self.config.callback)
         app.router.add_post(CALLBACK_PATH, self.callback)
         return app
 
     async def callback(self, request: web.Request) -> web.Response:
-        verifying = request.method == "GET"
         if request.headers.get("Content-Encoding", "identity").lower() != "identity":
             raise web.HTTPUnsupportedMediaType()
         try:
-            encrypted = (
-                request.query["echostr"] if verifying
-                else parse_xml(await request.read()).findtext("Encrypt", "")
-            )
-            data = decrypt_callback(
-                self.config, encrypted, request.query["msg_signature"],
-                request.query["timestamp"], request.query["nonce"],
-            )
-            if verifying:
-                return web.Response(body=data, content_type="text/plain")
+            encrypted = parse_xml(await request.read()).findtext("Encrypt", "")
+            data = _decrypt_request(self.config.callback, request, encrypted)
             message = parse_xml(data)
         except (KeyError, ValueError):
             raise web.HTTPForbidden() from None
 
+        corp_id = self.config.callback.corp_id
         if (
-            message.findtext("ToUserName") != self.config.corp_id
+            message.findtext("ToUserName") != corp_id
             or message.findtext("AgentID") != str(self.config.agent_id)
         ):
             raise web.HTTPForbidden()
@@ -86,7 +98,7 @@ class WeComBot:
             return web.Response(text="")
         if len(self.tasks) >= 64:
             raise web.HTTPServiceUnavailable()
-        state_user = f"wecom:{self.config.corp_id}:{self.config.agent_id}:{sender.lower()}"
+        state_user = f"wecom:{corp_id}:{self.config.agent_id}:{sender.lower()}"
         if self.state.accept_wecom_message(state_user, message_id, int(time.time())):
             task = asyncio.create_task(self.handle_text(state_user, sender, text))
             self.tasks.add(task)
@@ -176,16 +188,34 @@ class WeComBot:
 
 
 @asynccontextmanager
-async def serve_wecom(state: StateStore, service: AgentService) -> AsyncIterator[None]:
+async def _serve_callback(
+    app: web.Application, config: WeComCallbackConfig, *, verification_only: bool,
+) -> AsyncIterator[None]:
+    runner = web.AppRunner(app, access_log=None, shutdown_timeout=5)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, config.bind_host, config.bind_port).start()
+        mode = "URL verification only" if verification_only else "messages enabled"
+        LOG.info("WeCom callback listening at %s:%d%s (%s)", config.bind_host, config.bind_port, CALLBACK_PATH, mode)
+        yield
+    finally:
+        await runner.cleanup()
+
+
+@asynccontextmanager
+async def serve_wecom(
+    state: StateStore, service: AgentService, *, verification_only: bool = False,
+) -> AsyncIterator[None]:
+    if verification_only:
+        callback = WeComCallbackConfig.from_env()
+        async with _serve_callback(make_verification_app(callback), callback, verification_only=True):
+            yield
+        return
     config = WeComConfig.from_env()
     async with ClientSession(timeout=ClientTimeout(total=12)) as session:
         bot = WeComBot(config, state, service, WeComAPI(config, session))
-        runner = web.AppRunner(bot.make_app(), access_log=None, shutdown_timeout=5)
-        await runner.setup()
         try:
-            await web.TCPSite(runner, config.bind_host, config.bind_port).start()
-            LOG.info("WeCom callback listening at %s:%d%s", config.bind_host, config.bind_port, CALLBACK_PATH)
-            yield
+            async with _serve_callback(bot.make_app(), config.callback, verification_only=False):
+                yield
         finally:
-            await runner.cleanup()
             await bot.close()

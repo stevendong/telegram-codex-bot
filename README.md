@@ -124,6 +124,8 @@ systemd 服务以 `ubuntu` 用户运行，分别复用 `CODEX_ACCOUNTS` 中配�
 4. 将公开 HTTPS 的 `/wecom/callback` 反代至 `WECOM_BIND_HOST:WECOM_BIND_PORT`。本机反代可使用默认的 `127.0.0.1:8766`。若反代运行在 Docker 内，将 `WECOM_BIND_HOST` 设为反代所在 Docker 网桥的宿主机地址。只转发这个路径上的 GET 和 POST。
 5. 把 `https://<回调域名>/wecom/callback` 填入企微「接收消息」并保存。通过 URL 校验后，从白名单成员账号给应用发送 `/help`，再发送一条普通文本，检查异步回复及后续消息上下文。
 
+如需先保存回调地址，可只填写企业 ID、回调 Token 和 EncodingAESKey，设置 `WECOM_VERIFY_ONLY=true`、`WECOM_ENABLED=false` 并重启服务。该模式只接受 URL 验证请求。后续设置 `WECOM_ENABLED=true` 并填齐应用和白名单配置，即可接收消息。
+
 回调使用企微签名和加密校验，收到消息后立即确认，答复通过应用消息接口异步发送。按 MsgId 去重可覆盖企微重试。长回复按 UTF-8 字节数分段。回调验签与主动回复分别见 [企微回调配置](https://developer.work.weixin.qq.com/document/path/90930) 和 [发送应用消息](https://developer.work.weixin.qq.com/document/path/90236)。
 
 ## 手动运行
