@@ -226,7 +226,7 @@ class AntigravityAppServer:
         self._handlers.append(handler)
 
     def _build_child_env(self) -> dict[str, str]:
-        child_env = os.environ.copy()
+        child_env = {key: value for key, value in os.environ.items() if not key.startswith("WECOM_")}
         agy_bin_dir = str(Path(self.agy_bin).expanduser().absolute().parent)
         current_path = child_env.get("PATH", "")
         path_parts = current_path.split(os.pathsep) if current_path else []

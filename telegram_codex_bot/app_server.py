@@ -42,7 +42,7 @@ class CodexAppServer:
         # npm/NVM installs use `#!/usr/bin/env node` for the Codex launcher.
         # systemd does not inherit the interactive shell's NVM PATH, so ensure
         # the directory containing `codex` (and normally `node`) is present.
-        child_env = os.environ.copy()
+        child_env = {key: value for key, value in os.environ.items() if not key.startswith("WECOM_")}
         codex_bin_dir = str(Path(self.codex_bin).expanduser().absolute().parent)
         current_path = child_env.get("PATH", "")
         path_parts = current_path.split(os.pathsep) if current_path else []
