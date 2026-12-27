@@ -157,9 +157,10 @@ class WeComBot:
             if command and command[0] in {"help", "start"}:
                 card = _button_card(
                     secrets.token_hex(12), "Codex", "发送文字开始对话，或选择一个操作。",
-                    [("切换 Agent", "agents", 1), ("查看状态", "status", 2), ("文字命令", "commands", 2)],
+                    [("切换 Agent", "agents", 1), ("查看状态", "status", 2)],
                 )
-                await self.send_card(recipient, card, HELP)
+                await self.send_text(recipient, HELP)
+                await self.send_card(recipient, card)
                 return
             if command == ("agents", []):
                 await self.send_agent_cards(state_user, recipient)
@@ -178,6 +179,11 @@ class WeComBot:
     async def send_agent_cards(self, user_id: str, recipient: str) -> None:
         current, agents = self.state.list_agents(user_id)
         names = list(agents)
+        await self.send_text(recipient, "\n".join([
+            f"当前：{current}",
+            *(f"{index}. {name}" for index, name in enumerate(names, 1)),
+            "用 /agent <名称> 切换。",
+        ]))
         for index in range(0, len(names), 6):
             choices = names[index:index + 6]
             labels = [(f"{offset}. {name}", name) for offset, name in enumerate(choices, index + 1)]
@@ -189,8 +195,7 @@ class WeComBot:
                 {"keyname": str(offset), "value": name}
                 for offset, name in enumerate(choices, index + 1)
             ]
-            fallback = "\n".join([f"当前：{current}", *(label for label, _ in labels), "用 /agent <名称> 切换。"])
-            await self.send_card(recipient, card, fallback)
+            await self.send_card(recipient, card)
 
     async def run_prompt(self, user_id: str, recipient: str, name: str, text: str) -> str:
         task_id = secrets.token_hex(12)
@@ -288,17 +293,25 @@ class WeComBot:
         return HELP
 
     async def send_text(self, recipient: str, response: str) -> None:
+        if not response:
+            return
         try:
             await self.api.send_text(recipient, response)
+            LOG.info("WeCom accepted a text reply")
         except WeComError as exc:
             LOG.error("WeCom reply failed: %s", exc)
 
-    async def send_card(self, recipient: str, card: dict[str, Any], fallback: str) -> str | None:
+    async def send_card(
+        self, recipient: str, card: dict[str, Any], fallback: str | None = None,
+    ) -> str | None:
         try:
-            return await self.api.send_card(recipient, card)
+            response_code = await self.api.send_card(recipient, card)
+            LOG.info("WeCom accepted a template card (has update code: %s)", response_code is not None)
+            return response_code
         except WeComError as exc:
             LOG.warning("WeCom card delivery failed: %s", exc)
-            await self.send_text(recipient, fallback)
+            if fallback:
+                await self.send_text(recipient, fallback)
             return None
 
     async def close(self) -> None:

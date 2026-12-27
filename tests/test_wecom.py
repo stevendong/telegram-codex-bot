@@ -22,9 +22,9 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from telegram_codex_bot.agent_service import TurnResult
 from telegram_codex_bot.state import StateStore
 from telegram_codex_bot.wecom_api import (
-    CALLBACK_PATH, WeComAPI, WeComCallbackConfig, WeComConfig, split_utf8,
+    CALLBACK_PATH, WeComAPI, WeComCallbackConfig, WeComConfig, WeComError, split_utf8,
 )
-from telegram_codex_bot.wecom_bot import WeComBot, make_verification_app
+from telegram_codex_bot.wecom_bot import HELP, WeComBot, make_verification_app
 
 
 class WeComTests(unittest.IsolatedAsyncioTestCase):
@@ -175,6 +175,7 @@ class WeComTests(unittest.IsolatedAsyncioTestCase):
     async def test_help_card_opens_the_agent_picker_and_selects_an_agent(self):
         self.assertEqual((await self.post(Content="/help")).status, 200)
         await asyncio.gather(*self.bot.tasks)
+        self.api.send_text.assert_awaited_once_with("Member", HELP)
         user_key = "wecom:ww-test:1000001:member"
         self.state.create_agent(user_key, "another")
         menu = self.api.send_card.await_args.args[1]
@@ -185,6 +186,13 @@ class WeComTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.press(picker, "agent:main", ResponseCode="select-main")).status, 200)
         await asyncio.gather(*self.bot.tasks)
         self.assertEqual(self.state.get_active_name(user_key), "main")
+
+    async def test_help_text_is_sent_once_when_template_card_fails(self):
+        self.api.send_card.side_effect = WeComError("Card unavailable")
+        with self.assertLogs("telegram_codex_bot.wecom_bot", level="WARNING"):
+            self.assertEqual((await self.post(Content="/help")).status, 200)
+            await asyncio.gather(*self.bot.tasks)
+        self.api.send_text.assert_awaited_once_with("Member", HELP)
 
     async def test_template_card_payload_and_update(self):
         client = WeComAPI(self.config, None)
