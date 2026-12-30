@@ -175,3 +175,9 @@ python3 scripts/check-app-server.py
 `growth_digest` 独立定时统计 PDF2EPUB 前一完整自然日，由程序计算指标与异常规则、Codex 解读，通过现有私人 Telegram 发送简报和完整 TXT 附件，并更新专用 Notion 报告页。默认北京时间每天 07:00 开始；独立状态、资源限制及送达确认，不需要重启交互 Bot 或主站。
 
 [方案、指标口径、日报和运维说明（Notion）](https://app.notion.com/p/3ff2dbec685c818f8c9fc740011cebcf)
+
+## 新加坡 Agent（可选）
+
+设置 `CODEX_SG_SSH=ubuntu@sg-host` 和 `CODEX_SG_BIN=/absolute/path/to/codex`。运行 Bot 的系统用户需预先验证 SSH 主机指纹并配置免交互登录。远端需已登录 Codex，且存在与本机 `CODEX_CWD` 同名的目录。首次请求通过 SSH 启动远端 app-server，使用远端默认账号。断线后下一次请求重新连接，执行中的任务不会自动重发。
+
+用 `/agent sg` 切换，`/threads sg` 选择历史会话。远端 Context 只显示本次连接收到的用量统计。现有 Telegram 和企业微信授权用户均可使用该主机，执行权限沿用 Bot 的沙盒配置。

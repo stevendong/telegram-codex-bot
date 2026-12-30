@@ -140,6 +140,11 @@ class AgentService:
         """Load privacy-safe account labels from the first 10 email characters."""
         aliases: dict[str, str] = {}
         for account, app in self.apps.items():
+            if getattr(app, "remote", False):
+                if account in aliases.values():
+                    raise ValueError(f"Remote account alias conflict: {account}")
+                aliases[account] = account
+                continue
             try:
                 response = await app.request(
                     "account/read", {"refreshToken": False}
@@ -211,6 +216,8 @@ class AgentService:
         key = (account, thread_id)
         if key in self._context_usage:
             return dict(self._context_usage[key])
+        if getattr(self._app(account), "remote", False):
+            return None  # Remote rollout paths must never be opened locally.
         # thread/read does not resume a session or acquire its writer lock.
         # Persisted telemetry also covers imported sessions and bot restarts.
         try:
@@ -801,6 +808,12 @@ class AgentService:
     def _on_notification(
         self, account: str, method: str, params: dict[str, Any]
     ) -> None:
+        if method == "ssh/disconnected":
+            self._loaded_threads = {key for key in self._loaded_threads if key[0] != account}
+            for (owner, _), run in self._runs.items():
+                if owner == account and not run.done.done():
+                    run.done.set_result({"status": "failed", "error": {"message": "SSH 连接中断，请检查远端任务状态"}})
+            return
         thread_id = params.get("threadId")
         if method == "thread/tokenUsage/updated":
             raw_usage = params.get("tokenUsage")

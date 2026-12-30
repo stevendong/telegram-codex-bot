@@ -5,6 +5,7 @@ import inspect
 import json
 import logging
 import os
+import shlex
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,9 @@ class CodexAppServer:
     def add_notification_handler(self, handler: NotificationHandler) -> None:
         self._handlers.append(handler)
 
+    def command(self) -> list[str]:
+        return [self.codex_bin, "app-server", "--listen", "stdio://"]
+
     async def start(self) -> None:
         if self.process and self.process.returncode is None:
             return
@@ -51,10 +55,7 @@ class CodexAppServer:
         if self.codex_home is not None:
             child_env["CODEX_HOME"] = str(self.codex_home)
         self.process = await asyncio.create_subprocess_exec(
-            self.codex_bin,
-            "app-server",
-            "--listen",
-            "stdio://",
+            *self.command(),
             cwd=self.cwd,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
@@ -64,8 +65,8 @@ class CodexAppServer:
         )
         self._reader_task = asyncio.create_task(self._reader_loop())
         self._stderr_task = asyncio.create_task(self._stderr_loop())
-        await self.request(
-            "initialize",
+        await CodexAppServer.request(
+            self, "initialize",
             {
                 "clientInfo": {
                     "name": "telegram_codex_bot",
@@ -208,3 +209,48 @@ class CodexAppServer:
         for future in self._pending.values():
             if not future.done():
                 future.set_exception(error)
+
+
+class SSHCodexAppServer(CodexAppServer):
+    remote = True
+
+    def __init__(self, target: str, codex_bin: str, cwd: Path):
+        super().__init__(codex_bin, cwd)
+        self.target = target
+        self._connect_lock = asyncio.Lock()
+
+    def command(self) -> list[str]:
+        directory = shlex.quote(str(Path(self.codex_bin).parent))
+        path_setup = f'export PATH={directory}:"$PATH" && ' if "/" in self.codex_bin else ""
+        remote = (
+            f'cd {shlex.quote(str(self.cwd))} && '
+            f'{path_setup}exec {shlex.join(super().command())}'
+        )
+        return [
+            "ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+            "-oForwardAgent=no", "-oConnectTimeout=6", "-oServerAliveInterval=15",
+            "-oServerAliveCountMax=2", "--", self.target, remote,
+        ]
+
+    async def start(self) -> None:
+        async with self._connect_lock:
+            if (self.process and self.process.returncode is None
+                    and self._reader_task and not self._reader_task.done()):
+                return
+            await self.close()
+            try:
+                await super().start()
+            except BaseException:
+                await self.close()
+                raise
+
+    async def request(self, method: str, params: dict[str, Any] | None = None,
+                      *, timeout: float = 60) -> dict[str, Any]:
+        await self.start()
+        return await super().request(method, params, timeout=timeout)
+
+    async def _reader_loop(self) -> None:
+        try:
+            await super()._reader_loop()
+        finally:
+            self._handle_notification({"method": "ssh/disconnected"})

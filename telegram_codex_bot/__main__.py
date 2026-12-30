@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import signal
 from contextlib import AsyncExitStack
 
 from .agent_service import AgentService
 from .antigravity_server import AntigravityAppServer
-from .app_server import CodexAppServer
+from .app_server import CodexAppServer, SSHCodexAppServer
 from .bot import BOT_COMMANDS, TelegramCodexBot
 from .config import Config, _env_bool
 from .state import StateStore
@@ -31,6 +32,13 @@ async def async_main() -> None:
                 config.codex_sandbox == "danger-full-access"
             ),
         )
+    target = os.getenv("CODEX_SG_SSH", "").strip()
+    if target:
+        if "sg" in apps:
+            raise ValueError("Account sg already configured")
+        apps["sg"] = SSHCodexAppServer(
+            target, os.getenv("CODEX_SG_BIN", "codex"), config.codex_cwd
+        )
     service = AgentService(config, state, apps)
     telegram = TelegramAPI(config.telegram_token)
     bot = TelegramCodexBot(config, state, service, telegram)
@@ -40,7 +48,7 @@ async def async_main() -> None:
         loop.add_signal_handler(sig, stop_event.set)
 
     try:
-        await asyncio.gather(*(app.start() for app in apps.values()))
+        await asyncio.gather(*(app.start() for app in apps.values() if not isinstance(app, SSHCodexAppServer)))
     except Exception:
         await asyncio.gather(
             *(app.close() for app in apps.values()), return_exceptions=True
