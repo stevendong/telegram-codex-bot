@@ -51,7 +51,7 @@
 /help
 ```
 
-`/monitor`、`/agents` 和 `/status` 均提供「打开额度监控」按钮，访问 [多服务器额度监控](https://monitor.myaichatbox.com/)。首次打开需使用监控站账号登录。
+`/monitor`、`/agents` 和 `/status` 均提供「打开额度监控」按钮，访问 [多服务器额度监控](https://monitor.myaichatbox.com/)。监控站已绑定的 Telegram 用户点击按钮可自动登录。普通链接仍走网页登录。
 
 菜单外仍支持手动发送 `/agent <名称>`、`/model <模型ID|default>`、`/effort <档位|default>` 和 `/start`。`/model`、`/effort` 不带参数时仍打开模型与推理强度面板；`/start` 仍显示帮助。
 

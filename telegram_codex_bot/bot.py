@@ -538,7 +538,7 @@ class TelegramCodexBot:
         elif command == "monitor":
             await self.telegram.send_message(
                 chat_id,
-                f"多服务器额度监控\n首次打开请使用监控站账号登录。\n{MONITOR_URL}",
+                f"多服务器额度监控\n点击下方按钮，已绑定的 Telegram 账号可自动登录。直接访问链接需网页登录。\n{MONITOR_URL}",
                 reply_markup={"inline_keyboard": [[MONITOR_BUTTON]]},
             )
         elif command == "status":
