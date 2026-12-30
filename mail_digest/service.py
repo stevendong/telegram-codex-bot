@@ -6,6 +6,7 @@ import fcntl
 import json
 import logging
 import os
+import socket
 import re
 import shutil
 import signal
@@ -472,6 +473,19 @@ def split_message(text: str, limit: int = 3500) -> list[str]:
     return parts
 
 
+def mirror_notification(source, text):
+    if not os.getenv('NOTIFY_SOURCE'):
+        return
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(0.75)
+            client.connect('/run/notify-gateway/events.sock')
+            client.sendall(json.dumps([source, text], ensure_ascii=False).encode() + b'\n')
+            client.recv(3)
+    except OSError:
+        pass
+
+
 class Telegram:
     document_prefix = "mail-digest"
 
@@ -497,6 +511,7 @@ class Telegram:
         return result["result"]["message_id"]
 
     def message(self, text: str) -> int:
+        mirror_notification(os.getenv('NOTIFY_SOURCE'), text)
         data = json.dumps({"chat_id": self.config.chat_id, "text": text,
                            "link_preview_options": {"is_disabled": True}}, ensure_ascii=False).encode()
         return self.call("sendMessage", data, "application/json")
