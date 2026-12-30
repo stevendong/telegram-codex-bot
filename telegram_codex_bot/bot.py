@@ -25,7 +25,7 @@ BOT_COMMANDS = [
     {"command": "stop", "description": "停止 Agent 当前任务"},
     {"command": "newagent", "description": "创建新 Agent"},
     {"command": "forkagent", "description": "分叉当前 Agent"},
-    {"command": "accounts", "description": "查看 Codex 登录账号"},
+    {"command": "accounts", "description": "查看所有已接入账号"},
     {"command": "reset", "description": "选择并使用 reset 重置卡"},
     {"command": "renameagent", "description": "重命名 Agent"},
     {"command": "deleteagent", "description": "移除 Agent 别名"},
@@ -37,7 +37,7 @@ BOT_COMMANDS = [
 HELP = """Telegram Codex Bot
 
 /agents — 查看并切换 Agent
-/accounts — 列出 Codex 登录账号
+/accounts — 列出所有已接入账号
 /models — 查看并切换当前账号的模型和推理强度
 /model <模型ID|default> — 切换当前 Agent 模型
 /effort <档位|default> — 切换当前模型的推理强度
@@ -48,7 +48,7 @@ HELP = """Telegram Codex Bot
 /renameagent <旧名称> <新名称> — 重命名
 /deleteagent <名称> — 仅移除 Telegram 别名，保留 Codex thread
 /purgeagent <名称> confirm — 永久删除 Codex thread
-/threads [账号] — 列出指定账号最近保存的 Codex threads
+/threads [账号] — 列出指定账号最近保存的会话
 /importagent <名称> <thread_id> [账号] — 导入已有 thread
 /status — 当前 Agent、Codex 登录及额度状态
 /reset — 选择当前账号的 reset 重置卡（二次确认）
@@ -91,9 +91,31 @@ class TelegramCodexBot:
         self.state = state
         self.service = service
         self.telegram = telegram
+        self.shortcuts = {}
+        for command, account, label in (
+            ("local", config.default_account, "本机 Codex"),
+            ("agy", getattr(config, "antigravity_account_name", "antigravity"), "本机 Antigravity"),
+            ("sg", "sg", "新加坡 Codex"),
+            ("sg_agy", "sg-agy", "新加坡 Antigravity"),
+        ):
+            app = getattr(service, "apps", {}).get(account)
+            if app and bool(getattr(app, "remote", False)) == command.startswith("sg"):
+                if (getattr(app, "provider", "codex") == "antigravity") == command.endswith("agy"):
+                    self.shortcuts[command] = (account, label)
         self._tasks: set[asyncio.Task[None]] = set()
         self._reset_choices: dict[str, dict[str, Any]] = {}
         self._thread_choices: dict[str, dict[str, Any]] = {}
+
+    def command_menu(self) -> list[dict[str, str]]:
+        switches = [
+            {"command": cmd, "description": f"切换到{label}"}
+            for cmd, (_, label) in self.shortcuts.items()
+        ]
+        return BOT_COMMANDS[:1] + switches + BOT_COMMANDS[1:]
+
+    def help_text(self) -> str:
+        lines = [f"/{cmd} — 切换到{label}" for cmd, (_, label) in self.shortcuts.items()]
+        return HELP.replace("/accounts —", "\n".join([*lines, "/accounts —"]))
 
     async def run(self, stop_event: asyncio.Event) -> None:
         offset = self.state.get_telegram_offset()
@@ -392,7 +414,15 @@ class TelegramCodexBot:
         self, user_id: int, chat_id: int, command: str, args: list[str]
     ) -> None:
         if command in {"start", "help"}:
-            await self.telegram.send_message(chat_id, HELP)
+            await self.telegram.send_message(chat_id, self.help_text())
+        elif command in self.shortcuts:
+            account, label = self.shortcuts[command]
+            name = self.service.account_alias(account)
+            agent = self.state.get_agent(user_id, name)
+            if not agent or agent.get("account") != account:
+                raise ValueError("主 Agent 不可用，请使用 /agents 选择")
+            self.state.set_active(user_id, name)
+            await self.telegram.send_message(chat_id, f"已切换到{label}（{name}）")
         elif command == "agents":
             text, markup = await self._agent_picker(user_id)
             await self.telegram.send_message(
@@ -526,7 +556,7 @@ class TelegramCodexBot:
             message = f"已请求停止 Agent：{name}" if stopped else f"Agent {name} 当前没有运行任务"
             await self.telegram.send_message(chat_id, message)
         else:
-            await self.telegram.send_message(chat_id, f"未知命令：/{command}\n\n{HELP}")
+            await self.telegram.send_message(chat_id, f"未知命令：/{command}\n\n{self.help_text()}")
 
     async def _handle_prompt(self, user_id: int, chat_id: int, text: str) -> None:
         name = self.state.get_active_name(user_id)
@@ -703,6 +733,10 @@ class TelegramCodexBot:
             effort = agent.get("effort") or "模型默认 Effort"
             account_detail = ""
             account_alias = self.service.account_alias(str(account))
+            for target, label in self.shortcuts.values():
+                if target == account and name == account_alias:
+                    account_detail = f" · {label}"
+                    break
             if name != account_alias:
                 account_detail = f" · 账号 {account_alias}"
             lines.append(

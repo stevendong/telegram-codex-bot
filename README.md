@@ -25,10 +25,14 @@
 
 ## Telegram 命令
 
-服务启动时会自动为所有私聊注册 Telegram 原生快捷命令菜单，并将聊天菜单按钮设为命令列表。相同功能只保留一个菜单入口：`/agents` 用于查看和切换 Agent，`/models` 用于切换模型和推理强度，`/help` 用于打开完整帮助。
+服务启动时会自动为所有私聊注册 Telegram 原生快捷命令菜单，并将聊天菜单按钮设为命令列表。已接入的主 Agent 各有快捷切换入口，`/agents` 用于查看和切换 Agent，`/models` 用于切换模型和推理强度，`/help` 用于打开完整帮助。
 
 ```text
 /agents
+/local    # 本机 Codex
+/agy      # 本机 Antigravity
+/sg       # 新加坡 Codex
+/sg_agy   # 新加坡 Antigravity（sg-agy）
 /models
 /fast [on|off]  # 查看按钮面板，或直接开启/关闭 Fast 模式
 /status  # 当前 Agent、Context 用量、Codex 登录和额度/重置时间

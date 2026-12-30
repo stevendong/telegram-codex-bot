@@ -9,7 +9,7 @@ from contextlib import AsyncExitStack
 from .agent_service import AgentService
 from .antigravity_server import AntigravityAppServer
 from .app_server import CodexAppServer, SSHCodexAppServer
-from .bot import BOT_COMMANDS, TelegramCodexBot
+from .bot import TelegramCodexBot
 from .config import Config, _env_bool
 from .state import StateStore
 from .telegram_api import TelegramAPI, TelegramError
@@ -69,7 +69,7 @@ async def async_main() -> None:
                 user_id, account_aliases, config.default_account
             )
         try:
-            await telegram.configure_command_menu(BOT_COMMANDS)
+            await telegram.configure_command_menu(bot.command_menu())
         except TelegramError:
             LOG.exception("Could not update Telegram command menu")
         async with AsyncExitStack() as transports:

@@ -634,3 +634,28 @@ class BotCallbackTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 service.consumed, [("default", "credit-secret-id")]
             )
+
+
+class ShortcutTests(unittest.IsolatedAsyncioTestCase):
+    async def test_switch_primary_without_querying_quotas(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state = StateStore(Path(temp) / "state.json")
+            service = _FakeModelService(state)
+            service.usage_requests = []
+            service.apps = {
+                "default": SimpleNamespace(),
+                "antigravity": SimpleNamespace(provider="antigravity"),
+                "sg": SimpleNamespace(remote=True),
+                "sg-agy": SimpleNamespace(remote=True, provider="antigravity"),
+            }
+            aliases = {key: service.account_alias(key) for key in service.apps}
+            state.ensure_account_agents(42, aliases, "default")
+            bot = TelegramCodexBot(SimpleNamespace(default_account="default"), state,
+                                   service, _RecordingTelegramAPI())
+            commands = [item["command"] for item in bot.command_menu()]
+            self.assertEqual(commands[1:5], ["local", "agy", "sg", "sg_agy"])
+            for cmd, name in zip(commands[1:5], aliases.values(), strict=True):
+                await bot._handle_command(42, 42, cmd, [])
+                self.assertEqual(state.get_active_name(42), name)
+                self.assertIn("/" + cmd + " ", bot.help_text())
+            self.assertFalse(service.usage_requests)
