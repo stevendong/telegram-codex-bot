@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import secrets
 import time
 from datetime import UTC, datetime
@@ -97,6 +98,7 @@ class TelegramCodexBot:
         self.service = service
         self.telegram = telegram
         self.shortcuts = {}
+        self.public_labels = {}
         for command, account, label in (
             ("local", config.default_account, "本机 Codex"),
             ("agy", getattr(config, "antigravity_account_name", "antigravity"), "本机 Antigravity"),
@@ -106,17 +108,25 @@ class TelegramCodexBot:
             app = getattr(service, "apps", {}).get(account)
             if app and bool(getattr(app, "remote", False)) == command.startswith("sg"):
                 if (getattr(app, "provider", "codex") == "antigravity") == command.endswith("agy"):
-                    self.shortcuts[command] = (account, label)
+                    self.public_labels[command] = label
+                    display = os.getenv(f"TELEGRAM_AGENT_LABEL_{command.upper()}", "").strip()
+                    self.shortcuts[command] = (account, display or label)
         self._tasks: set[asyncio.Task[None]] = set()
         self._reset_choices: dict[str, dict[str, Any]] = {}
         self._thread_choices: dict[str, dict[str, Any]] = {}
 
-    def command_menu(self) -> list[dict[str, str]]:
+    def command_menu(self, *, public: bool = False) -> list[dict[str, str]]:
         switches = [
-            {"command": cmd, "description": f"切换到{label}"}
+            {"command": cmd, "description": self.public_labels[cmd] if public else label}
             for cmd, (_, label) in self.shortcuts.items()
         ]
         return BOT_COMMANDS[:1] + switches + BOT_COMMANDS[1:]
+
+    def _account_label(self, account: str) -> str:
+        for target, label in self.shortcuts.values():
+            if target == account:
+                return label
+        return self.service.account_alias(account)
 
     def help_text(self) -> str:
         lines = [f"/{cmd} — 切换到{label}" for cmd, (_, label) in self.shortcuts.items()]
@@ -743,16 +753,13 @@ class TelegramCodexBot:
                 or "默认模型"
             )
             effort = agent.get("effort") or "模型默认 Effort"
-            account_detail = ""
-            account_alias = self.service.account_alias(str(account))
-            for target, label in self.shortcuts.values():
-                if target == account and name == account_alias:
-                    account_detail = f" · {label}"
-                    break
-            if name != account_alias:
-                account_detail = f" · 账号 {account_alias}"
+            display = self._account_label(str(account))
+            if name != self.service.account_alias(str(account)):
+                display = f"{name} · {display}"
+            if name == active:
+                lines[1] = f"当前：{display}"
             lines.append(
-                f"{marker} {name}{account_detail} · {model} · {effort} · "
+                f"{marker} {display} · {model} · {effort} · "
                 f"{agent.get('status', 'idle')} · {thread_marker}"
             )
             lines.append(
@@ -760,12 +767,12 @@ class TelegramCodexBot:
             )
             buttons.append(
                 {
-                    "text": f"{'✅ ' if name == active else ''}{name}",
+                    "text": f"{'✅ ' if name == active else ''}{display}",
                     "callback_data": "noop" if name == active else f"agent:{name}",
                 }
             )
         lines.append("\n点击按钮即可切换：")
-        return "\n".join(lines), {"inline_keyboard": [*_button_rows(buttons), [MONITOR_BUTTON]]}
+        return "\n".join(lines), {"inline_keyboard": [*_button_rows(buttons, columns=1), [MONITOR_BUTTON]]}
 
     def _fast_picker(self, user_id: int) -> tuple[str, dict[str, Any]]:
         name = self.state.get_active_name(user_id)
@@ -935,11 +942,11 @@ class TelegramCodexBot:
 
     def _format_accounts(self, user_id: int) -> str:
         active_account = self._active_account(user_id)
-        lines = ["Codex 账号："]
+        lines = ["Agent 账号："]
         for account in self.service.account_names():
             marker = "●" if account == active_account else "○"
-            lines.append(f"{marker} {self.service.account_alias(account)}")
-        lines.append("\n通过 /agent <名称> 切换对应账号的 Agent。")
+            lines.append(f"{marker} {self._account_label(account)}")
+        lines.append("\n通过 /agents 切换对应账号的 Agent。")
         return "\n".join(lines)
 
     def _active_account(self, user_id: int) -> str:

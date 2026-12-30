@@ -666,6 +666,10 @@ class ShortcutTests(unittest.IsolatedAsyncioTestCase):
             state.ensure_account_agents(42, aliases, "default")
             bot = TelegramCodexBot(SimpleNamespace(default_account="default"), state,
                                    service, _RecordingTelegramAPI())
+            with patch.dict("os.environ", {"TELEGRAM_AGENT_LABEL_SG": "新加坡-codex-demo"}):
+                bot = TelegramCodexBot(bot.config, state, service, bot.telegram)
+            self.assertEqual(bot.command_menu()[3]["description"], "新加坡-codex-demo")
+            self.assertNotIn("demo", str(bot.command_menu(public=True)))
             commands = [item["command"] for item in bot.command_menu()]
             self.assertEqual(commands[1:5], ["local", "agy", "sg", "sg_agy"])
             for cmd, name in zip(commands[1:5], aliases.values(), strict=True):

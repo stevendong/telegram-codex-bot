@@ -69,9 +69,17 @@ async def async_main() -> None:
                 user_id, account_aliases, config.default_account
             )
         try:
-            await telegram.configure_command_menu(bot.command_menu())
+            await telegram.configure_command_menu(bot.command_menu(public=True))
         except TelegramError:
             LOG.exception("Could not update Telegram command menu")
+        for user_id in config.allowed_user_ids:
+            try:
+                await telegram.call("setMyCommands", {
+                    "commands": bot.command_menu(),
+                    "scope": {"type": "chat", "chat_id": user_id},
+                })
+            except TelegramError:
+                LOG.exception("Could not update private Agent menu")
         async with AsyncExitStack() as transports:
             wecom_enabled = _env_bool("WECOM_ENABLED")
             if wecom_enabled or _env_bool("WECOM_VERIFY_ONLY"):

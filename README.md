@@ -190,3 +190,5 @@ python3 scripts/check-app-server.py
 用 `/agent sg` 切换，`/threads sg` 选择历史会话。远端 Context 只显示本次连接收到的用量统计。现有 Telegram 和企业微信授权用户均可使用该主机，执行权限沿用 Bot 的沙盒配置。
 
 如需同时使用新加坡 Antigravity，另设 `ANTIGRAVITY_SG_BIN=/home/ubuntu/.local/bin/agy`。通过 `/agent sg-agy` 切换，`/threads sg-agy` 查看远端历史。模型、会话和额度均通过同一 SSH 目标读取，使用远端 agy 的登录状态。
+
+白名单私聊的快捷菜单和 Agent 按钮支持通过 `TELEGRAM_AGENT_LABEL_LOCAL`、`TELEGRAM_AGENT_LABEL_AGY`、`TELEGRAM_AGENT_LABEL_SG`、`TELEGRAM_AGENT_LABEL_SG_AGY` 设置显示名（例如 `新加坡-codex-demo`）。更换登录账号时同步更新对应显示名并重启。公共菜单只显示区域和类型。命令、回调和历史会话仍使用原标识。
