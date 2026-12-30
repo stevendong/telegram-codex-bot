@@ -243,6 +243,20 @@ class _ProgressTelegramAPI(_RecordingTelegramAPI):
 
 
 class BotCallbackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_monitor_web_app_entry_points(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state = StateStore(Path(temp) / "state.json")
+            state.ensure_default(42)
+            telegram = _RecordingTelegramAPI()
+            config = SimpleNamespace(default_account="default", codex_model=None)
+            bot = TelegramCodexBot(config, state, _FakeModelService(state), telegram)
+            for command in ("monitor", "agents", "status"):
+                await bot._handle_command(42, 42, command, [])
+                rows = telegram.calls[-1][1]["reply_markup"]["inline_keyboard"]
+                self.assertEqual(rows[-1][0]["web_app"]["url"], "https://monitor.myaichatbox.com/")
+                self.assertEqual(state.get_active_name(42), "main")
+
+
     async def test_fast_command_buttons_status_and_stale_agent(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             state = StateStore(Path(temp) / "state.json")

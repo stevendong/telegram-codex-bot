@@ -82,6 +82,7 @@ class TelegramAPITests(unittest.IsolatedAsyncioTestCase):
                 "models",
                 "fast",
                 "status",
+                "monitor",
                 "threads",
                 "clear",
                 "stop",

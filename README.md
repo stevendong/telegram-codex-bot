@@ -36,6 +36,7 @@
 /models
 /fast [on|off]  # 查看按钮面板，或直接开启/关闭 Fast 模式
 /status  # 当前 Agent、Context 用量、Codex 登录和额度/重置时间
+/monitor  # 在 Telegram 内打开额度监控
 /threads [账号]
 /clear   # 清除当前上下文并立即启动新会话
 /stop [名称]
@@ -49,6 +50,8 @@
 /purgeagent <名称> confirm
 /help
 ```
+
+`/monitor`、`/agents` 和 `/status` 均提供「打开额度监控」按钮，访问 [多服务器额度监控](https://monitor.myaichatbox.com/)。首次打开需使用监控站账号登录。
 
 菜单外仍支持手动发送 `/agent <名称>`、`/model <模型ID|default>`、`/effort <档位|default>` 和 `/start`。`/model`、`/effort` 不带参数时仍打开模型与推理强度面板；`/start` 仍显示帮助。
 

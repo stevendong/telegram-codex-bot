@@ -15,11 +15,15 @@ from .telegram_api import TelegramAPI, TelegramError
 LOG = logging.getLogger(__name__)
 PROGRESS_UPDATE_SECONDS = 8
 
+MONITOR_URL = "https://monitor.myaichatbox.com/"
+MONITOR_BUTTON = {"text": "打开额度监控", "web_app": {"url": MONITOR_URL}}
+
 BOT_COMMANDS = [
     {"command": "agents", "description": "查看并切换 Agent"},
     {"command": "models", "description": "查看并切换模型和推理强度"},
     {"command": "fast", "description": "查看并切换 Fast 模式"},
     {"command": "status", "description": "查看当前账号状态和额度"},
+    {"command": "monitor", "description": "打开多服务器额度监控页面"},
     {"command": "threads", "description": "查看账号历史会话"},
     {"command": "clear", "description": "清除当前上下文并启动新会话"},
     {"command": "stop", "description": "停止 Agent 当前任务"},
@@ -50,7 +54,8 @@ HELP = """Telegram Codex Bot
 /purgeagent <名称> confirm — 永久删除 Codex thread
 /threads [账号] — 列出指定账号最近保存的会话
 /importagent <名称> <thread_id> [账号] — 导入已有 thread
-/status — 当前 Agent、Codex 登录及额度状态
+/status — 当前 Agent、登录及额度状态
+/monitor — 打开多服务器额度监控页面
 /reset — 选择当前账号的 reset 重置卡（二次确认）
 /clear — 清除当前 Agent 上下文并立即启动新会话
 /stop [名称] — 中止 Agent 当前任务
@@ -520,6 +525,12 @@ class TelegramCodexBot:
             await self.telegram.send_message(
                 chat_id, f"已导入并切换到 Agent：{name}（账号：{account}）"
             )
+        elif command == "monitor":
+            await self.telegram.send_message(
+                chat_id,
+                f"多服务器额度监控\n首次打开请使用监控站账号登录。\n{MONITOR_URL}",
+                reply_markup={"inline_keyboard": [[MONITOR_BUTTON]]},
+            )
         elif command == "status":
             name = self.state.get_active_name(user_id)
             agent = self.state.get_agent(user_id, name) or {}
@@ -533,6 +544,7 @@ class TelegramCodexBot:
             await self.telegram.send_message(
                 chat_id,
                 format_status(name, agent, account_status, context_usage),
+                reply_markup={"inline_keyboard": [[MONITOR_BUTTON]]},
             )
         elif command == "reset":
             text, markup = await self._reset_picker(user_id)
@@ -753,7 +765,7 @@ class TelegramCodexBot:
                 }
             )
         lines.append("\n点击按钮即可切换：")
-        return "\n".join(lines), {"inline_keyboard": _button_rows(buttons)}
+        return "\n".join(lines), {"inline_keyboard": [*_button_rows(buttons), [MONITOR_BUTTON]]}
 
     def _fast_picker(self, user_id: int) -> tuple[str, dict[str, Any]]:
         name = self.state.get_active_name(user_id)
