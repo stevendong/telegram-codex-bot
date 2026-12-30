@@ -211,6 +211,19 @@ class CodexAppServer:
                 future.set_exception(error)
 
 
+def ssh_command(target: str, cwd: Path, argv: list[str]) -> list[str]:
+    directory = shlex.quote(str(Path(argv[0]).parent))
+    path_setup = f'export PATH={directory}:"$PATH" && ' if "/" in argv[0] else ""
+    remote = (
+        f'cd {shlex.quote(str(cwd))} && '
+        f'{path_setup}exec {shlex.join(argv)}'
+    )
+    return [
+        "ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+        "-oForwardAgent=no", "-oConnectTimeout=6", "-oServerAliveInterval=15",
+        "-oServerAliveCountMax=2", "--", target, remote,
+    ]
+
 class SSHCodexAppServer(CodexAppServer):
     remote = True
 
@@ -220,17 +233,7 @@ class SSHCodexAppServer(CodexAppServer):
         self._connect_lock = asyncio.Lock()
 
     def command(self) -> list[str]:
-        directory = shlex.quote(str(Path(self.codex_bin).parent))
-        path_setup = f'export PATH={directory}:"$PATH" && ' if "/" in self.codex_bin else ""
-        remote = (
-            f'cd {shlex.quote(str(self.cwd))} && '
-            f'{path_setup}exec {shlex.join(super().command())}'
-        )
-        return [
-            "ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
-            "-oForwardAgent=no", "-oConnectTimeout=6", "-oServerAliveInterval=15",
-            "-oServerAliveCountMax=2", "--", self.target, remote,
-        ]
+        return ssh_command(self.target, self.cwd, super().command())
 
     async def start(self) -> None:
         async with self._connect_lock:

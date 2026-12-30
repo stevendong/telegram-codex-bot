@@ -320,3 +320,21 @@ class AntigravityServerTests(unittest.IsolatedAsyncioTestCase):
             "antigravity", "antigravity", models, "gemini-4-neon", "medium", provider="antigravity"
         )
         self.assertIn("账号：antigravity（Antigravity）", models_text)
+
+
+class RemoteAntigravityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_remote_alias_and_commands(self):
+        app = AntigravityAppServer("/bin/agy", Path("/data"), ssh_target="sg-host")
+        service = AgentService(SimpleNamespace(max_parallel_turns=2), None, {"sg-agy": app})
+        self.assertEqual(await service.load_account_aliases(), {"sg-agy": "sg-agy"})
+        self.assertIsNone(app.process)
+        self.assertTrue(service.is_antigravity_account("sg-agy"))
+        for args in (("acp", "--sandbox"), ("-p", "/usage")):
+            command = app._command(*args)
+            self.assertEqual(command[0], "ssh")
+            self.assertEqual(command[-2], "sg-host")
+            self.assertTrue(command[-1].endswith("exec /bin/agy " + " ".join(args)))
+
+    def test_local_command(self):
+        app = AntigravityAppServer("/bin/agy", Path("/data"))
+        self.assertEqual(app._command("acp"), ["/bin/agy", "acp"])

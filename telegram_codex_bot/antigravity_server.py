@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .app_server import APP_SERVER_STREAM_LIMIT, AppServerError
+from .app_server import APP_SERVER_STREAM_LIMIT, AppServerError, ssh_command
 
 LOG = logging.getLogger(__name__)
 NotificationHandler = Callable[[str, dict[str, Any]], Awaitable[None] | None]
@@ -202,7 +202,11 @@ class AntigravityAppServer:
         cwd: Path,
         *,
         dangerously_skip_permissions: bool = True,
+        ssh_target: str | None = None,
     ):
+        self.ssh_target = ssh_target
+        self.remote = bool(ssh_target)
+        self._connect_lock = asyncio.Lock()
         self.agy_bin = agy_bin
         self.cwd = cwd
         self.dangerously_skip_permissions = dangerously_skip_permissions
@@ -234,15 +238,16 @@ class AntigravityAppServer:
             child_env["PATH"] = os.pathsep.join([agy_bin_dir, *path_parts])
         return child_env
 
+    def _command(self, *args: str) -> list[str]:
+        argv = [self.agy_bin, *args]
+        return ssh_command(self.ssh_target, self.cwd, argv) if self.ssh_target else argv
+
     async def _fetch_usage_quota(self, *, timeout: float = 20) -> list[dict[str, Any]]:
         proc = await asyncio.create_subprocess_exec(
-            self.agy_bin,
-            "-p",
-            "/usage",
-            "--output-format",
-            "json",
-            "--print-timeout",
-            f"{max(5, int(timeout))}s",
+            *self._command(
+                "-p", "/usage", "--output-format", "json",
+                "--print-timeout", f"{max(5, int(timeout))}s",
+            ),
             cwd=self.cwd,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
@@ -274,14 +279,14 @@ class AntigravityAppServer:
             return
         child_env = self._build_child_env()
 
-        cmd = [self.agy_bin, "acp"]
+        cmd = ["acp"]
         if self.dangerously_skip_permissions:
             cmd.append("--dangerously-skip-permissions")
         else:
             cmd.append("--sandbox")
 
         self.process = await asyncio.create_subprocess_exec(
-            *cmd,
+            *self._command(*cmd),
             cwd=self.cwd,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
@@ -354,6 +359,18 @@ class AntigravityAppServer:
         *,
         timeout: float = 60,
     ) -> dict[str, Any]:
+        if self.remote:
+            async with self._connect_lock:
+                if (not self.process or self.process.returncode is not None
+                        or not self._reader_task or self._reader_task.done()):
+                    await self.close()
+                    self._session_state.clear()
+                    self._models_cache.clear()
+                    try:
+                        await self.start()
+                    except BaseException:
+                        await self.close()
+                        raise
         params = params or {}
         if method == "account/read":
             return {
@@ -696,6 +713,8 @@ class AntigravityAppServer:
             LOG.exception("Antigravity ACP reader failed")
         finally:
             self._fail_pending(AppServerError("Antigravity ACP connection closed"))
+            if self.remote:
+                self._emit("ssh/disconnected", {})
 
     async def _stderr_loop(self) -> None:
         assert self.process and self.process.stderr

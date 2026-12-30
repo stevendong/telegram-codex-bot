@@ -181,3 +181,5 @@ python3 scripts/check-app-server.py
 设置 `CODEX_SG_SSH=ubuntu@sg-host` 和 `CODEX_SG_BIN=/absolute/path/to/codex`。运行 Bot 的系统用户需预先验证 SSH 主机指纹并配置免交互登录。远端需已登录 Codex，且存在与本机 `CODEX_CWD` 同名的目录。首次请求通过 SSH 启动远端 app-server，使用远端默认账号。断线后下一次请求重新连接，执行中的任务不会自动重发。
 
 用 `/agent sg` 切换，`/threads sg` 选择历史会话。远端 Context 只显示本次连接收到的用量统计。现有 Telegram 和企业微信授权用户均可使用该主机，执行权限沿用 Bot 的沙盒配置。
+
+如需同时使用新加坡 Antigravity，另设 `ANTIGRAVITY_SG_BIN=/home/ubuntu/.local/bin/agy`。通过 `/agent sg-agy` 切换，`/threads sg-agy` 查看远端历史。模型、会话和额度均通过同一 SSH 目标读取，使用远端 agy 的登录状态。

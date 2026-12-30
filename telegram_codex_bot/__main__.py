@@ -39,6 +39,14 @@ async def async_main() -> None:
         apps["sg"] = SSHCodexAppServer(
             target, os.getenv("CODEX_SG_BIN", "codex"), config.codex_cwd
         )
+    sg_agy = os.getenv("ANTIGRAVITY_SG_BIN", "").strip()
+    if sg_agy:
+        if not target or "sg-agy" in apps:
+            raise ValueError("ANTIGRAVITY_SG_BIN requires CODEX_SG_SSH and a free sg-agy alias")
+        apps["sg-agy"] = AntigravityAppServer(
+            sg_agy, config.codex_cwd, ssh_target=target,
+            dangerously_skip_permissions=config.codex_sandbox == "danger-full-access",
+        )
     service = AgentService(config, state, apps)
     telegram = TelegramAPI(config.telegram_token)
     bot = TelegramCodexBot(config, state, service, telegram)
@@ -48,7 +56,7 @@ async def async_main() -> None:
         loop.add_signal_handler(sig, stop_event.set)
 
     try:
-        await asyncio.gather(*(app.start() for app in apps.values() if not isinstance(app, SSHCodexAppServer)))
+        await asyncio.gather(*(app.start() for app in apps.values() if not getattr(app, "remote", False)))
     except Exception:
         await asyncio.gather(
             *(app.close() for app in apps.values()), return_exceptions=True
